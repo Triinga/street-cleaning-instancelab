@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "street-cleaning-instancelab"
+version = "0.1.0"
+description = "Instance Space Analysis foundations for CLIPP street-cleaning instances"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Tringa" }]
+
+[tool.setuptools.packages.find]
+where = ["src"]
