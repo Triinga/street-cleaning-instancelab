@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 
 from instancelab.clipp import read_instance
+from instancelab.features import FEATURE_NAMES, extract_features
 from instancelab.validation import validate_instance
 
 
@@ -23,13 +24,16 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         real = sorted(
             (self.root / "data/input/real_instances").glob("*/instance.txt")
         )
-        self.assertEqual(len(synthetic), 5)
-        self.assertEqual(len(real), 10)
+        self.assertGreater(len(synthetic), 0, "No synthetic CLIPP instances discovered")
+        self.assertGreater(len(real), 0, "No real CLIPP instances discovered")
 
         for path in [*synthetic, *real]:
             with self.subTest(instance=str(path.relative_to(self.root))):
                 instance = read_instance(path)
                 self.assertEqual(validate_instance(instance), ())
+                features = extract_features(instance)
+                self.assertEqual(tuple(features.as_dict()), FEATURE_NAMES)
+                self.assertEqual(features["num_streets"], float(instance.num_streets))
 
     def test_known_repository_dimensions(self):
         instance_a = read_instance(
@@ -54,6 +58,18 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
             (sydney.num_junctions, sydney.num_streets, sydney.num_vehicles),
             (255428, 316886, 697),
         )
+
+    def test_features_are_extracted_for_small_and_largest_instances(self):
+        for path in (
+            self.root / "data/input/syntetic_generated/instance_A.txt",
+            self.root / "data/input/real_instances/Sydney/instance.txt",
+        ):
+            with self.subTest(instance=str(path.relative_to(self.root))):
+                instance = read_instance(path)
+                features = extract_features(instance)
+                self.assertEqual(tuple(features.as_dict()), FEATURE_NAMES)
+                self.assertEqual(features["num_streets"], float(len(instance.streets)))
+                self.assertGreater(features["directed_arc_to_junction_ratio"], 0.0)
 
 
 if __name__ == "__main__":

@@ -1,14 +1,15 @@
 # street-cleaning-instancelab
 
 Instance Space Analysis foundations for CLIPP street-cleaning optimization
-instances. The current milestone contains the canonical data model, a standalone
-CLIPP reader, semantic validation and automated tests. Dashboard and PCA work
-are intentionally deferred to later milestones.
+instances. The project currently contains a canonical data model, a standalone
+CLIPP reader, semantic validation, deterministic feature extraction, instance
+comparison and automated tests. Dashboard and PCA work remain intentionally
+deferred to later milestones.
 
 ## Requirements
 
 - Python 3.11+
-- No third-party runtime dependency for the ISA core milestone
+- No third-party runtime dependency for the core and feature milestones
 
 ## Setup and unit tests
 
@@ -38,6 +39,24 @@ python -m unittest discover -s tests -v
 
 ## Current scientific scope
 
-This milestone establishes reliable instance loading and validation. Future
-2D PCA will be documented as a feature-space projection, not as the supervised
-PILOT projection or the complete Instance Space Analysis methodology.
+The current feature set describes five defensible aspects of an instance:
+
+- problem size and resource budget;
+- graph sparsity, directionality and degree variation;
+- mandatory, optional and connector street composition;
+- service length, travel time and requirement distributions;
+- fleet composition, workload and capability coverage.
+
+Raw counts preserve scale, while ratios and coefficients of variation support
+comparison between differently sized networks. Extraction validates every
+instance first and runs in `O(N + M + C)` time with `O(N)` auxiliary memory, which
+keeps it compatible with the largest class instance.
+
+These are instance characteristics, not algorithm-performance claims. Future
+2D PCA will be documented as an unsupervised feature-space projection, not as
+the supervised PILOT projection or the complete Instance Space Analysis
+methodology. Algorithm footprints will require adequate performance data.
+
+The complete formulas and interpretation rules are recorded in
+[`docs/feature-catalog.md`](docs/feature-catalog.md). The ordered definitions
+are also available programmatically through `instancelab.FEATURE_DEFINITIONS`.
