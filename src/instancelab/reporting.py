@@ -7,7 +7,7 @@ from .diagnostics import ValidationReport
 from .pca import PCAResult
 
 
-ANALYSIS_REPORT_SCHEMA_VERSION = "1.0"
+ANALYSIS_REPORT_SCHEMA_VERSION = "1.1"
 
 
 def build_reproducibility_report(
@@ -16,6 +16,7 @@ def build_reproducibility_report(
     table: FeatureTable,
     pca: PCAResult,
     validation: ValidationReport,
+    excluded_instances: Sequence[tuple[str, str, str]] = (),
 ) -> dict[str, object]:
     """Build a JSON-ready report without filesystem paths or generated data."""
 
@@ -37,6 +38,7 @@ def build_reproducibility_report(
             "analysis_type": "exploratory_unsupervised_feature_space_pca",
             "full_supervised_isa": False,
             "reference_instance_count": row_count,
+            "excluded_instance_count": len(excluded_instances),
             "catalog_feature_count": len(table.feature_names),
             "pca_feature_count": len(preprocessing.feature_names),
         },
@@ -120,6 +122,10 @@ def build_reproducibility_report(
                 ),
             },
         },
+        "excluded_instances": [
+            {"name": name, "group": group, "reason": reason}
+            for name, group, reason in excluded_instances
+        ],
         "limitations": [
             "The reference set is small and the projection is exploratory.",
             "PCA uses instance characteristics but no algorithm performance data.",

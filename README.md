@@ -37,6 +37,12 @@ text file can be uploaded and validated in memory; a valid upload is projected
 with the existing reference preprocessing and PCA axes without modifying either
 repository or silently re-fitting the model.
 
+Recognized repository instance files are fingerprinted by relative path, size
+and modification time. On the next Streamlit rerun, additions and edits refresh
+the fitted reference analysis. Invalid files are named and excluded with their
+validation reason instead of silently entering the PCA or stopping all valid
+instances from being inspected.
+
 The scientific-validation tab reports selected-feature correlations,
 standardized instance extremeness and leave-one-out PCA subspace stability.
 These are sensitivity diagnostics for the small exploratory reference set, not
@@ -90,6 +96,10 @@ are also available programmatically through `instancelab.FEATURE_DEFINITIONS`.
 The adopted ISA principles, professor-provided references and deliberately
 deferred supervised stages are documented in
 [`docs/research-basis.md`](docs/research-basis.md).
+
+The proposed shared-repository location, dynamic instance behaviour and safe
+pull-request sequence are documented in
+[`docs/integration-guide.md`](docs/integration-guide.md).
 
 PCA input preparation is documented in
 [`docs/analysis-methodology.md`](docs/analysis-methodology.md). The full

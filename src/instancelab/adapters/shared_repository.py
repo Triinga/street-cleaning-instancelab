@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ..clipp import read_instance
 from ..model import Instance
+from ..validation import validate_instance
 
 
 class SharedRepositoryError(ValueError):
@@ -18,6 +19,32 @@ class InstanceSource:
     name: str
     group: str
     path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class InstanceLoadFailure:
+    """One discovered file that could not enter the validated reference set."""
+
+    source: InstanceSource
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class SharedRepositoryScan:
+    """Validated instances and explicit failures from one read-only scan."""
+
+    loaded: tuple[tuple[InstanceSource, Instance], ...]
+    failures: tuple[InstanceLoadFailure, ...]
+
+
+def find_shared_repository_root(start: str | Path) -> Path | None:
+    """Find the nearest parent containing the shared ``data/input`` layout."""
+
+    candidate = Path(start).resolve()
+    for directory in (candidate, *candidate.parents):
+        if (directory / "data" / "input").is_dir():
+            return directory
+    return None
 
 
 def discover_shared_instances(root: str | Path) -> tuple[InstanceSource, ...]:
@@ -62,3 +89,45 @@ def load_shared_instances(
         (source, read_instance(source.path))
         for source in discover_shared_instances(root)
     )
+
+
+def shared_repository_fingerprint(
+    root: str | Path,
+) -> tuple[tuple[str, int, int], ...]:
+    """Return a cheap cache key that changes when instance files change."""
+
+    repository = Path(root)
+    return tuple(
+        (
+            source.path.relative_to(repository).as_posix(),
+            source.path.stat().st_size,
+            source.path.stat().st_mtime_ns,
+        )
+        for source in discover_shared_instances(repository)
+    )
+
+
+def scan_shared_instances(root: str | Path) -> SharedRepositoryScan:
+    """Load and validate each discovered file without changing the repository."""
+
+    loaded: list[tuple[InstanceSource, Instance]] = []
+    failures: list[InstanceLoadFailure] = []
+    for source in discover_shared_instances(root):
+        try:
+            instance = read_instance(source.path)
+            issues = validate_instance(instance)
+            if issues:
+                reason = "; ".join(
+                    f"{issue.code}: {issue.message}" for issue in issues
+                )
+                failures.append(InstanceLoadFailure(source, reason))
+            else:
+                loaded.append((source, instance))
+        except (OSError, ValueError) as error:
+            reason = str(error)
+            source_prefix = f"{source.path}:"
+            if reason.startswith(source_prefix):
+                reason = reason[len(source_prefix):].lstrip()
+            failures.append(InstanceLoadFailure(source, reason))
+
+    return SharedRepositoryScan(tuple(loaded), tuple(failures))

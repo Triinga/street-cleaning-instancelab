@@ -4,7 +4,7 @@ from math import isclose
 from pathlib import Path
 import unittest
 
-from instancelab.adapters import discover_shared_instances
+from instancelab.adapters import discover_shared_instances, scan_shared_instances
 from instancelab.analysis import build_feature_table, preprocess_for_pca
 from instancelab.reporting import build_reproducibility_report
 from instancelab.clipp import read_instance
@@ -26,6 +26,10 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
 
     def test_all_committed_class_instances_parse_and_validate(self):
         sources = discover_shared_instances(self.root)
+        scan = scan_shared_instances(self.root)
+
+        self.assertEqual(scan.failures, ())
+        self.assertEqual(len(scan.loaded), len(sources))
 
         for source in sources:
             path = source.path

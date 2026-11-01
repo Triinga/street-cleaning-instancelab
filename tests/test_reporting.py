@@ -42,6 +42,7 @@ class ReportingTests(unittest.TestCase):
             self.table,
             self.pca,
             self.validation,
+            (("Rejected", "synthetic", "invalid header"),),
         )
         serialized = json.dumps(report)
 
@@ -50,6 +51,8 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(len(report["preprocessing"]), 3)
         self.assertEqual(len(report["pca"]["coordinates"]), 5)
         self.assertEqual(len(report["validation"]["leave_one_out"]), 5)
+        self.assertEqual(report["scope"]["excluded_instance_count"], 1)
+        self.assertEqual(report["excluded_instances"][0]["name"], "Rejected")
         self.assertNotIn("C:\\private", serialized)
         self.assertNotIn("a.txt", serialized)
 

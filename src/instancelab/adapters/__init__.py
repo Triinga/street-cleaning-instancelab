@@ -1,15 +1,25 @@
 """Integration boundaries for external repositories and future data sources."""
 
 from .shared_repository import (
+    InstanceLoadFailure,
     InstanceSource,
+    SharedRepositoryScan,
     SharedRepositoryError,
     discover_shared_instances,
+    find_shared_repository_root,
     load_shared_instances,
+    scan_shared_instances,
+    shared_repository_fingerprint,
 )
 
 __all__ = [
+    "InstanceLoadFailure",
     "InstanceSource",
+    "SharedRepositoryScan",
     "SharedRepositoryError",
     "discover_shared_instances",
+    "find_shared_repository_root",
     "load_shared_instances",
+    "scan_shared_instances",
+    "shared_repository_fingerprint",
 ]

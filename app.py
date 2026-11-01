@@ -20,7 +20,12 @@ from instancelab import (
     project_feature_table,
     validate_instance,
 )
-from instancelab.adapters import load_shared_instances
+from instancelab.adapters import (
+    SharedRepositoryError,
+    find_shared_repository_root,
+    scan_shared_instances,
+    shared_repository_fingerprint,
+)
 
 
 st.set_page_config(
@@ -46,15 +51,26 @@ st.markdown(
 
 
 @st.cache_data(show_spinner=False)
-def analyze_repository(repository_path: str):
+def analyze_repository(
+    repository_path: str,
+    repository_revision: tuple[tuple[str, int, int], ...],
+):
     """Load read-only class data and return compact analysis artifacts."""
 
-    loaded = load_shared_instances(repository_path)
+    # repository_revision is intentionally part of the cache key. Its value
+    # changes when a recognized instance is added, removed or modified.
+    del repository_revision
+    scan = scan_shared_instances(repository_path)
+    loaded = scan.loaded
+    if not loaded:
+        raise SharedRepositoryError(
+            "No valid CLIPP instances are available for analysis"
+        )
     sources = tuple(source for source, _ in loaded)
     table = build_feature_table(instance for _, instance in loaded)
     projection = fit_pca_2d(preprocess_for_pca(table))
     validation_report = build_validation_report(table)
-    return sources, table, projection, validation_report
+    return sources, table, projection, validation_report, scan.failures
 
 
 st.title("InstanceLab")
@@ -64,9 +80,13 @@ st.caption(
 )
 
 st.sidebar.header("Data source")
+detected_repository = find_shared_repository_root(Path.cwd())
 repository_path = st.sidebar.text_input(
     "Shared repository path",
-    value=os.environ.get("CLIPP_SHARED_REPO", ""),
+    value=os.environ.get(
+        "CLIPP_SHARED_REPO",
+        str(detected_repository) if detected_repository else "",
+    ),
     placeholder=r"C:\path\to\street-cleaning-optimization",
 )
 st.sidebar.caption("The shared repository is read only; InstanceLab writes no data there.")
@@ -91,12 +111,26 @@ if not repository_path:
 
 try:
     with st.spinner("Reading, validating and analysing instances…"):
-        sources, feature_table, pca_result, validation_report = analyze_repository(
-            repository_path
-        )
+        repository_revision = shared_repository_fingerprint(repository_path)
+        (
+            sources,
+            feature_table,
+            pca_result,
+            validation_report,
+            repository_failures,
+        ) = analyze_repository(repository_path, repository_revision)
 except (OSError, ValueError) as error:
     st.error(f"Analysis stopped: {error}")
     st.stop()
+
+if repository_failures:
+    st.warning(
+        f"{len(repository_failures)} discovered instance(s) failed validation and "
+        "were excluded from the reference PCA."
+    )
+    with st.expander("Excluded repository instances"):
+        for failure in repository_failures:
+            st.write(f"**{failure.source.name}:** {failure.reason}")
 
 metadata = pd.DataFrame(
     {
@@ -114,6 +148,10 @@ reproducibility_report = build_reproducibility_report(
     feature_table,
     pca_result,
     validation_report,
+    tuple(
+        (failure.source.name, failure.source.group, failure.reason)
+        for failure in repository_failures
+    ),
 )
 
 if uploaded_file is not None:
