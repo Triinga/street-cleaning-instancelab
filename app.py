@@ -11,6 +11,7 @@ from instancelab import (
     DEFAULT_PCA_FEATURES,
     FEATURE_DEFINITIONS,
     build_feature_table,
+    build_validation_report,
     fit_pca_2d,
     parse_instance,
     preprocess_for_pca,
@@ -50,7 +51,8 @@ def analyze_repository(repository_path: str):
     sources = tuple(source for source, _ in loaded)
     table = build_feature_table(instance for _, instance in loaded)
     projection = fit_pca_2d(preprocess_for_pca(table))
-    return sources, table, projection
+    validation_report = build_validation_report(table)
+    return sources, table, projection, validation_report
 
 
 st.title("InstanceLab")
@@ -87,7 +89,9 @@ if not repository_path:
 
 try:
     with st.spinner("Reading, validating and analysing instances…"):
-        sources, feature_table, pca_result = analyze_repository(repository_path)
+        sources, feature_table, pca_result, validation_report = analyze_repository(
+            repository_path
+        )
 except (OSError, ValueError) as error:
     st.error(f"Analysis stopped: {error}")
     st.stop()
@@ -153,8 +157,14 @@ metric_4.metric(
     f"{pca_result.total_explained_variance_ratio:.1%}",
 )
 
-space_tab, compare_tab, details_tab, interpretation_tab = st.tabs(
-    ("Instance space", "Compare instances", "Instance details", "Interpretation")
+space_tab, compare_tab, details_tab, interpretation_tab, validation_tab = st.tabs(
+    (
+        "Instance space",
+        "Compare instances",
+        "Instance details",
+        "Interpretation",
+        "Scientific validation",
+    )
 )
 
 with space_tab:
@@ -322,4 +332,148 @@ with interpretation_tab:
     st.warning(
         f"This is exploratory unsupervised PCA on a small {len(sources)}-instance "
         "reference set. It is not an algorithm footprint or performance predictor."
+    )
+
+with validation_tab:
+    st.subheader("Scientific validation diagnostics")
+    st.caption(
+        "These checks measure redundancy, instance extremeness and sensitivity "
+        "of the exploratory 2D PCA. They are evidence for interpretation, not a "
+        "claim that a small reference set is conclusive."
+    )
+
+    validation_1, validation_2, validation_3, validation_4 = st.columns(4)
+    validation_1.metric(
+        "Maximum |correlation|",
+        f"{validation_report.maximum_absolute_correlation:.3f}",
+    )
+    validation_2.metric(
+        f"Pairs above {validation_report.correlation_threshold:.2f}",
+        len(validation_report.high_correlations),
+    )
+    validation_3.metric(
+        "Mean LOO similarity",
+        f"{validation_report.mean_subspace_similarity:.3f}",
+    )
+    validation_4.metric(
+        "Minimum LOO similarity",
+        f"{validation_report.minimum_subspace_similarity:.3f}",
+    )
+
+    st.subheader("Selected-feature correlation")
+    st.caption(
+        "Pearson correlation is computed after the documented transformations. "
+        "Large absolute values identify possible double-weighting, not causation."
+    )
+    correlation_frame = pd.DataFrame(
+        validation_report.correlation_matrix,
+        index=validation_report.feature_names,
+        columns=validation_report.feature_names,
+    )
+    correlation_figure = px.imshow(
+        correlation_frame,
+        zmin=-1,
+        zmax=1,
+        color_continuous_scale="RdBu_r",
+        text_auto=".2f",
+        aspect="auto",
+        labels={"color": "Pearson r"},
+    )
+    correlation_figure.update_layout(height=650)
+    st.plotly_chart(correlation_figure, width="stretch")
+
+    if validation_report.high_correlations:
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "feature_1": [
+                        pair.left for pair in validation_report.high_correlations
+                    ],
+                    "feature_2": [
+                        pair.right for pair in validation_report.high_correlations
+                    ],
+                    "pearson_r": [
+                        pair.correlation
+                        for pair in validation_report.high_correlations
+                    ],
+                }
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        st.info(
+            "No selected PCA feature pair reaches the configured absolute "
+            f"correlation threshold of {validation_report.correlation_threshold:.2f}."
+        )
+
+    source_names = {
+        source_value: source.name
+        for source_value, source in zip(feature_table.sources, sources, strict=True)
+    }
+    left_column, right_column = st.columns(2)
+    with left_column:
+        st.subheader("Most extreme reference rows")
+        st.caption(
+            "RMS z-score summarizes distance across the nine standardized inputs. "
+            "A high value is a review signal, not proof of an invalid outlier."
+        )
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "instance": [
+                        source_names[row.source]
+                        for row in validation_report.extremeness
+                    ],
+                    "rms_z_score": [
+                        row.rms_z_score for row in validation_report.extremeness
+                    ],
+                    "largest_abs_z": [
+                        row.max_abs_z_score for row in validation_report.extremeness
+                    ],
+                    "driving_feature": [
+                        row.dominant_feature for row in validation_report.extremeness
+                    ],
+                    "signed_z": [
+                        row.dominant_z_score for row in validation_report.extremeness
+                    ],
+                }
+            ).round(4),
+            hide_index=True,
+            width="stretch",
+        )
+
+    with right_column:
+        st.subheader("Leave-one-out PCA sensitivity")
+        st.caption(
+            "Each row re-fits PCA after omitting that instance. Subspace similarity "
+            "is sign- and rotation-invariant; 1.0 means unchanged 2D axes."
+        )
+        stability_frame = pd.DataFrame(
+            {
+                "omitted_instance": [
+                    source_names[fold.omitted_source]
+                    for fold in validation_report.stability_folds
+                ],
+                "subspace_similarity": [
+                    fold.subspace_similarity
+                    for fold in validation_report.stability_folds
+                ],
+                "variance_retained": [
+                    fold.variance_retained
+                    for fold in validation_report.stability_folds
+                ],
+            }
+        ).sort_values("subspace_similarity")
+        st.dataframe(
+            stability_frame.round(4),
+            hide_index=True,
+            width="stretch",
+        )
+
+    retained_low, retained_high = validation_report.variance_retained_range
+    st.info(
+        "Across leave-one-out fits, the 2D explained variance ranges from "
+        f"{retained_low:.1%} to {retained_high:.1%}. Interpret all diagnostics "
+        "together with the small reference-set limitation."
     )

@@ -6,6 +6,7 @@ import unittest
 from instancelab.adapters import discover_shared_instances
 from instancelab.analysis import build_feature_table, preprocess_for_pca
 from instancelab.clipp import read_instance
+from instancelab.diagnostics import build_validation_report
 from instancelab.features import FEATURE_NAMES, extract_features
 from instancelab.pca import fit_pca_2d, project_feature_table
 from instancelab.validation import validate_instance
@@ -94,6 +95,12 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         for expected, actual in zip(projection.coordinates, repeated, strict=True):
             self.assertTrue(isclose(expected[0], actual[0], abs_tol=1e-12))
             self.assertTrue(isclose(expected[1], actual[1], abs_tol=1e-12))
+
+        report = build_validation_report(table)
+        self.assertEqual(len(report.extremeness), len(paths))
+        self.assertEqual(len(report.stability_folds), len(paths))
+        self.assertGreaterEqual(report.minimum_subspace_similarity, 0.0)
+        self.assertLessEqual(report.mean_subspace_similarity, 1.0)
 
 
 if __name__ == "__main__":

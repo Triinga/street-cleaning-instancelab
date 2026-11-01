@@ -11,6 +11,14 @@ from .analysis import (
     preprocess_for_pca,
 )
 from .clipp import InstanceParseError, parse_instance, read_instance
+from .diagnostics import (
+    DEFAULT_CORRELATION_THRESHOLD,
+    CorrelationPair,
+    InstanceExtremeness,
+    StabilityFold,
+    ValidationReport,
+    build_validation_report,
+)
 from .features import (
     FEATURE_DEFINITIONS,
     FEATURE_NAMES,
@@ -26,22 +34,28 @@ from .validation import ValidationIssue, validate_instance
 
 __all__ = [
     "DEFAULT_PCA_FEATURES",
+    "DEFAULT_CORRELATION_THRESHOLD",
     "FEATURE_DEFINITIONS",
     "FEATURE_NAMES",
     "AnalysisError",
     "AnalysisFeature",
+    "CorrelationPair",
     "FeatureDefinition",
     "FeatureExtractionError",
     "FeatureTable",
     "Instance",
+    "InstanceExtremeness",
     "InstanceFeatures",
     "InstanceParseError",
     "PreprocessedData",
     "PCAResult",
     "Street",
+    "StabilityFold",
     "ValidationIssue",
+    "ValidationReport",
     "apply_fitted_preprocessing",
     "build_feature_table",
+    "build_validation_report",
     "compare_instances",
     "extract_features",
     "fit_pca_2d",

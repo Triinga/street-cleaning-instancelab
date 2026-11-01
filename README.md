@@ -37,6 +37,11 @@ text file can be uploaded and validated in memory; a valid upload is projected
 with the existing reference preprocessing and PCA axes without modifying either
 repository or silently re-fitting the model.
 
+The scientific-validation tab reports selected-feature correlations,
+standardized instance extremeness and leave-one-out PCA subspace stability.
+These are sensitivity diagnostics for the small exploratory reference set, not
+supervised algorithm-performance evidence.
+
 ## Tests against the shared class repository
 
 The shared repository is only read. Point the integration test at an existing

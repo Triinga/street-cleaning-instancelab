@@ -78,3 +78,27 @@ New instances use the reference dataset's fitted transformations, means,
 standard deviations and PCA components. They can therefore be placed in the
 existing instance space without changing the axes. Re-fitting remains an
 explicit choice when the reference collection itself changes.
+
+## Scientific validation diagnostics
+
+The dashboard reports three transparent sensitivity checks over the nine
+selected PCA inputs:
+
+1. A Pearson correlation matrix is computed after the documented feature
+   transformations. Pairs with absolute correlation of at least `0.85` are
+   listed for redundancy review. This threshold is a screening rule, not an
+   automatic feature-deletion rule and not evidence of causation.
+2. Instance extremeness is summarized by the root mean square of the nine
+   standardized values. The largest absolute z-score and its feature are also
+   reported. This ranks unusual rows but does not label valid instances as
+   erroneous outliers.
+3. Leave-one-out sensitivity re-fits preprocessing and PCA once per reference
+   instance, each time omitting one row. The overlap between the complete and
+   reduced two-dimensional component subspaces is measured as the mean squared
+   cosine of their principal angles. It lies between zero and one and is
+   invariant to arbitrary PCA sign changes and rotations within the 2D space.
+
+The leave-one-out table also reports the 2D explained variance for every
+re-fit. These diagnostics reveal dependence on individual observations, but
+they do not overcome the current sample-size limitation or turn the analysis
+into supervised ISA.
