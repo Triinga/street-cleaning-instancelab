@@ -41,11 +41,17 @@ observed performance of one or more algorithms. It may construct algorithm
 footprints, predict performance and recommend an algorithm for regions of the
 space.
 
-InstanceLab currently has no sufficiently complete algorithm-score or
-execution-time matrix. It therefore reports an **exploratory unsupervised
-feature-space PCA**, not supervised PILOT, an algorithm footprint or a
-performance predictor. These stages should be added only after collecting
-repeated, comparable and adequately documented algorithm results.
+InstanceLab has a complete committed score matrix for `greedy` and `dp_simple`
+over the 15 current reference instances. It uses that matrix only for
+descriptive comparison and feature-score correlations. `dp_simple` has the best
+stored score on every instance, so there is no contrasting winner region from
+which a defensible algorithm footprint can be inferred. Comparable execution
+times are also unavailable.
+
+The **exploratory unsupervised feature-space PCA** remains fitted from instance
+characteristics only. It is not supervised PILOT, an algorithm footprint or a
+performance predictor. Those stages should be added only after collecting more
+diverse outcomes and repeated, comparable benchmark timing data.
 
 ## Current scientific limitation
 

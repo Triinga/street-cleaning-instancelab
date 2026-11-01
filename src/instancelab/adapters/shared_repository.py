@@ -94,17 +94,24 @@ def load_shared_instances(
 def shared_repository_fingerprint(
     root: str | Path,
 ) -> tuple[tuple[str, int, int], ...]:
-    """Return a cheap cache key that changes when instance files change."""
+    """Return a cache key that changes with recognized inputs or results."""
 
     repository = Path(root)
-    return tuple(
-        (
-            source.path.relative_to(repository).as_posix(),
-            source.path.stat().st_size,
-            source.path.stat().st_mtime_ns,
-        )
-        for source in discover_shared_instances(repository)
+    input_paths = [source.path for source in discover_shared_instances(repository)]
+    result_paths = sorted(
+        (repository / "data" / "output").glob("*/*_solution.txt")
     )
+    fingerprint = []
+    for path in (*input_paths, *result_paths):
+        status = path.stat()
+        fingerprint.append(
+            (
+                path.relative_to(repository).as_posix(),
+                status.st_size,
+                status.st_mtime_ns,
+            )
+        )
+    return tuple(fingerprint)
 
 
 def scan_shared_instances(root: str | Path) -> SharedRepositoryScan:

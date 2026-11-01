@@ -30,8 +30,16 @@ from .features import (
 )
 from .model import Instance, Street
 from .pca import PCAResult, fit_pca_2d, project_feature_table
+from .performance import (
+    AlgorithmResult,
+    AlgorithmSummary,
+    FeatureScoreCorrelation,
+    PerformanceAnalysis,
+    analyze_algorithm_performance,
+)
 from .reporting import (
     ANALYSIS_REPORT_SCHEMA_VERSION,
+    build_academic_summary,
     build_reproducibility_report,
 )
 from .validation import ValidationIssue, validate_instance
@@ -44,21 +52,27 @@ __all__ = [
     "ANALYSIS_REPORT_SCHEMA_VERSION",
     "AnalysisError",
     "AnalysisFeature",
+    "AlgorithmResult",
+    "AlgorithmSummary",
     "CorrelationPair",
     "FeatureDefinition",
     "FeatureExtractionError",
     "FeatureTable",
+    "FeatureScoreCorrelation",
     "Instance",
     "InstanceExtremeness",
     "InstanceFeatures",
     "InstanceParseError",
     "PreprocessedData",
     "PCAResult",
+    "PerformanceAnalysis",
     "Street",
     "StabilityFold",
     "ValidationIssue",
     "ValidationReport",
     "apply_fitted_preprocessing",
+    "analyze_algorithm_performance",
+    "build_academic_summary",
     "build_feature_table",
     "build_reproducibility_report",
     "build_validation_report",

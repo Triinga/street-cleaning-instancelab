@@ -5,8 +5,10 @@ from pathlib import Path
 import unittest
 
 from instancelab.adapters import discover_shared_instances, scan_shared_instances
+from instancelab.adapters import scan_shared_algorithm_results
 from instancelab.analysis import build_feature_table, preprocess_for_pca
 from instancelab.reporting import build_reproducibility_report
+from instancelab.performance import analyze_algorithm_performance
 from instancelab.clipp import read_instance
 from instancelab.diagnostics import build_validation_report
 from instancelab.features import FEATURE_NAMES, extract_features
@@ -79,6 +81,7 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
     def test_real_analysis_matrix_is_standardized(self):
         sources = discover_shared_instances(self.root)
         paths = [source.path for source in sources]
+        scan = scan_shared_instances(self.root)
 
         table = build_feature_table(read_instance(path) for path in paths)
         prepared = preprocess_for_pca(table)
@@ -109,16 +112,46 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(report.minimum_subspace_similarity, 0.0)
         self.assertLessEqual(report.mean_subspace_similarity, 1.0)
 
+        result_scan = scan_shared_algorithm_results(self.root, scan.loaded)
+        self.assertEqual(
+            result_scan.discovered_algorithms,
+            ("dp_simple", "dp_simple_8h", "greedy"),
+        )
+        self.assertEqual(result_scan.complete_algorithms, ("dp_simple", "greedy"))
+        self.assertEqual(len(result_scan.failures), 6)
+        self.assertEqual(
+            {failure.algorithm for failure in result_scan.failures},
+            {"dp_simple_8h"},
+        )
+        self.assertEqual(len(result_scan.results), 2 * len(paths))
+        performance = analyze_algorithm_performance(
+            table,
+            tuple(source.name for source in sources),
+            result_scan.results,
+        )
+        summaries = {
+            summary.algorithm: summary for summary in performance.summaries
+        }
+        self.assertEqual(summaries["dp_simple"].best_count, len(paths))
+        self.assertEqual(summaries["greedy"].best_count, 0)
+        self.assertTrue(isclose(
+            summaries["dp_simple"].mean_score,
+            0.8952615288928415,
+            abs_tol=1e-12,
+        ))
+
         export = build_reproducibility_report(
             [source.name for source in sources],
             [source.group for source in sources],
             table,
             projection,
             report,
+            performance=performance,
         )
         serialized = json.dumps(export)
         self.assertEqual(export["scope"]["reference_instance_count"], len(paths))
         self.assertNotIn(str(self.root), serialized)
+        self.assertEqual(export["performance"]["algorithms"], ["dp_simple", "greedy"])
 
 
 if __name__ == "__main__":

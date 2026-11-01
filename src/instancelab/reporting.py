@@ -1,13 +1,21 @@
 """Dependency-free reproducibility exports for an InstanceLab analysis."""
 
+from collections import Counter
 from collections.abc import Sequence
 
 from .analysis import AnalysisError, FeatureTable
 from .diagnostics import ValidationReport
 from .pca import PCAResult
+from .performance import PerformanceAnalysis
 
 
-ANALYSIS_REPORT_SCHEMA_VERSION = "1.1"
+ANALYSIS_REPORT_SCHEMA_VERSION = "1.2"
+
+
+def _markdown_cell(value: object) -> str:
+    """Keep generated Markdown tables valid for repository-provided labels."""
+
+    return str(value).replace("|", r"\|").replace("\n", " ")
 
 
 def build_reproducibility_report(
@@ -17,6 +25,7 @@ def build_reproducibility_report(
     pca: PCAResult,
     validation: ValidationReport,
     excluded_instances: Sequence[tuple[str, str, str]] = (),
+    performance: PerformanceAnalysis | None = None,
 ) -> dict[str, object]:
     """Build a JSON-ready report without filesystem paths or generated data."""
 
@@ -32,7 +41,7 @@ def build_reproducibility_report(
 
     source_to_name = dict(zip(table.sources, instance_names, strict=True))
     preprocessing = pca.preprocessing
-    return {
+    report: dict[str, object] = {
         "schema_version": ANALYSIS_REPORT_SCHEMA_VERSION,
         "scope": {
             "analysis_type": "exploratory_unsupervised_feature_space_pca",
@@ -128,7 +137,168 @@ def build_reproducibility_report(
         ],
         "limitations": [
             "The reference set is small and the projection is exploratory.",
-            "PCA uses instance characteristics but no algorithm performance data.",
+            "PCA axes are fitted from instance characteristics only, not from algorithm performance data.",
+            "Feature-score correlations may be confounded by the synthetic/real instance-group split.",
             "The report does not define algorithm footprints or predict performance.",
         ],
     }
+    report["performance"] = None if performance is None else {
+        "scope": "descriptive_score_analysis",
+        "algorithms": list(performance.algorithms),
+        "scores": list(performance.score_rows()),
+        "summaries": [
+            {
+                "algorithm": summary.algorithm,
+                "mean_score": summary.mean_score,
+                "minimum_score": summary.minimum_score,
+                "maximum_score": summary.maximum_score,
+                "best_count": summary.best_count,
+            }
+            for summary in performance.summaries
+        ],
+        "feature_score_correlations": [
+            {
+                "feature": row.feature,
+                "algorithm": row.algorithm,
+                "pearson_r": row.pearson_r,
+            }
+            for row in performance.correlations
+        ],
+        "execution_times_available": False,
+        "algorithm_footprints_inferred": False,
+    }
+    return report
+
+
+def build_academic_summary(
+    instance_names: Sequence[str],
+    instance_groups: Sequence[str],
+    table: FeatureTable,
+    pca: PCAResult,
+    validation: ValidationReport,
+    excluded_instances: Sequence[tuple[str, str, str]] = (),
+    performance: PerformanceAnalysis | None = None,
+) -> str:
+    """Build a readable, deterministic Markdown summary of the analysis."""
+
+    # Reuse the machine-readable export's consistency checks before formatting.
+    build_reproducibility_report(
+        instance_names,
+        instance_groups,
+        table,
+        pca,
+        validation,
+        excluded_instances,
+        performance,
+    )
+
+    group_counts = Counter(instance_groups)
+    group_text = ", ".join(
+        f"{_markdown_cell(group)}: {count}"
+        for group, count in sorted(group_counts.items())
+    )
+    retained_low, retained_high = validation.variance_retained_range
+    lines = [
+        "# InstanceLab Academic Analysis Summary",
+        "",
+        "## Scope",
+        "",
+        f"- Reference instances: **{len(instance_names)}** ({group_text}).",
+        f"- Validated catalog characteristics: **{len(table.feature_names)}**.",
+        f"- Selected PCA inputs: **{len(pca.preprocessing.feature_names)}**.",
+        "- Analysis type: exploratory unsupervised feature-space PCA.",
+        "- Full supervised Instance Space Analysis: **not claimed**.",
+        "",
+        "## Feature-space projection",
+        "",
+        f"- PC1 explained variance: **{pca.explained_variance_ratio[0]:.1%}**.",
+        f"- PC2 explained variance: **{pca.explained_variance_ratio[1]:.1%}**.",
+        f"- Total variance retained in 2D: **{pca.total_explained_variance_ratio:.1%}**.",
+        "- PCA inputs are transformed where documented, standardized, and fitted "
+        "from instance characteristics only.",
+        "- Selected inputs: "
+        + ", ".join(
+            f"`{_markdown_cell(feature)}`"
+            for feature in pca.preprocessing.feature_names
+        )
+        + ".",
+        "",
+        "## Scientific validation",
+        "",
+        f"- Maximum absolute selected-feature correlation: **{validation.maximum_absolute_correlation:.3f}**.",
+        f"- Feature pairs above the {validation.correlation_threshold:.2f} threshold: "
+        f"**{len(validation.high_correlations)}**.",
+        f"- Mean leave-one-out subspace similarity: **{validation.mean_subspace_similarity:.3f}**.",
+        f"- Minimum leave-one-out subspace similarity: **{validation.minimum_subspace_similarity:.3f}**.",
+        f"- Leave-one-out 2D variance-retention range: **{retained_low:.1%} to {retained_high:.1%}**.",
+        "",
+        "## Algorithm-score analysis",
+        "",
+    ]
+
+    if performance is None:
+        lines.extend(
+            [
+                "No complete comparison matrix for at least two algorithms was available.",
+                "",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "Stored solutions were validated and re-scored before comparison.",
+                "",
+                "| Algorithm | Mean score | Minimum | Maximum | Best count |",
+                "|---|---:|---:|---:|---:|",
+            ]
+        )
+        lines.extend(
+            "| "
+            f"{_markdown_cell(summary.algorithm)} | "
+            f"{summary.mean_score:.4f} | "
+            f"{summary.minimum_score:.4f} | "
+            f"{summary.maximum_score:.4f} | "
+            f"{summary.best_count} |"
+            for summary in performance.summaries
+        )
+        best_summary = max(
+            performance.summaries,
+            key=lambda summary: summary.mean_score,
+        )
+        lines.extend(
+            [
+                "",
+                f"Highest mean score: **{_markdown_cell(best_summary.algorithm)}** "
+                f"({best_summary.mean_score:.4f}).",
+                "",
+                "Comparable execution times were not available in the stored results.",
+                "",
+            ]
+        )
+
+    lines.extend(["## Excluded instances", ""])
+    if excluded_instances:
+        lines.extend(
+            f"- **{_markdown_cell(name)}** ({_markdown_cell(group)}): "
+            f"{_markdown_cell(reason)}"
+            for name, group, reason in excluded_instances
+        )
+        lines.append("")
+    else:
+        lines.extend(["No discovered reference instance was excluded.", ""])
+
+    lines.extend(
+        [
+            "## Interpretation boundaries",
+            "",
+            "- The current reference set is small, so conclusions are exploratory.",
+            "- PCA distance represents similarity under selected instance characteristics, "
+            "not algorithm performance.",
+            "- Feature-score correlations are descriptive and may be confounded by the "
+            "synthetic/real group split.",
+            "- This analysis does not infer algorithm footprints or predict performance "
+            "on unseen instances.",
+            "",
+        ]
+    )
+    return "\n".join(lines)

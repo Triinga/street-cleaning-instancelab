@@ -4,8 +4,12 @@ import unittest
 from instancelab.analysis import AnalysisError, AnalysisFeature, FeatureTable
 from instancelab.diagnostics import build_validation_report
 from instancelab.pca import fit_pca_2d
+from instancelab.performance import AlgorithmResult, analyze_algorithm_performance
 from instancelab.analysis import preprocess_for_pca
-from instancelab.reporting import build_reproducibility_report
+from instancelab.reporting import (
+    build_academic_summary,
+    build_reproducibility_report,
+)
 
 
 class ReportingTests(unittest.TestCase):
@@ -34,6 +38,23 @@ class ReportingTests(unittest.TestCase):
         )
         self.pca = fit_pca_2d(preprocess_for_pca(self.table, self.features))
         self.validation = build_validation_report(self.table, self.features)
+        performance_results = tuple(
+            AlgorithmResult(name, algorithm, score, score, 1.0)
+            for name, left, right in (
+                ("A", 0.2, 0.7),
+                ("B", 0.4, 0.6),
+                ("C", 0.5, 0.8),
+                ("D", 0.9, 0.3),
+                ("E", 0.7, 0.9),
+            )
+            for algorithm, score in (("greedy", left), ("dp", right))
+        )
+        self.performance = analyze_algorithm_performance(
+            self.table,
+            ("A", "B", "C", "D", "E"),
+            performance_results,
+            self.features,
+        )
 
     def test_builds_complete_report_without_local_paths(self):
         report = build_reproducibility_report(
@@ -43,6 +64,7 @@ class ReportingTests(unittest.TestCase):
             self.pca,
             self.validation,
             (("Rejected", "synthetic", "invalid header"),),
+            performance=self.performance,
         )
         serialized = json.dumps(report)
 
@@ -53,6 +75,8 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(len(report["validation"]["leave_one_out"]), 5)
         self.assertEqual(report["scope"]["excluded_instance_count"], 1)
         self.assertEqual(report["excluded_instances"][0]["name"], "Rejected")
+        self.assertEqual(report["performance"]["algorithms"], ["dp", "greedy"])
+        self.assertFalse(report["performance"]["algorithm_footprints_inferred"])
         self.assertNotIn("C:\\private", serialized)
         self.assertNotIn("a.txt", serialized)
 
@@ -65,6 +89,25 @@ class ReportingTests(unittest.TestCase):
                 self.pca,
                 self.validation,
             )
+
+    def test_builds_readable_academic_summary_without_local_paths(self):
+        summary = build_academic_summary(
+            ("A", "B", "C", "D", "E"),
+            ("synthetic", "synthetic", "real", "real", "real"),
+            self.table,
+            self.pca,
+            self.validation,
+            (("Rejected", "synthetic", "invalid header"),),
+            performance=self.performance,
+        )
+
+        self.assertIn("# InstanceLab Academic Analysis Summary", summary)
+        self.assertIn("Reference instances: **5**", summary)
+        self.assertIn("| dp |", summary)
+        self.assertIn("Highest mean score: **dp**", summary)
+        self.assertIn("Full supervised Instance Space Analysis: **not claimed**", summary)
+        self.assertNotIn("C:\\private", summary)
+        self.assertNotIn("a.txt", summary)
 
     def test_rejects_duplicate_export_names(self):
         with self.assertRaisesRegex(AnalysisError, "unique"):

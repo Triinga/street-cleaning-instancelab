@@ -84,10 +84,12 @@ comparison between differently sized networks. Extraction validates every
 instance first and runs in `O(N + M + C)` time with `O(N)` auxiliary memory, which
 keeps it compatible with the largest class instance.
 
-These are instance characteristics, not algorithm-performance claims. Future
-2D PCA will be documented as an unsupervised feature-space projection, not as
-the supervised PILOT projection or the complete Instance Space Analysis
-methodology. Algorithm footprints will require adequate performance data.
+These are instance characteristics, not algorithm-performance claims. The 2D
+PCA is an unsupervised feature-space projection, not the supervised PILOT
+projection or the complete Instance Space Analysis methodology. A separate,
+optional section descriptively compares the committed `greedy` and `dp_simple`
+scores. Algorithm footprints still require more diverse outcomes and repeated,
+comparable benchmark data.
 
 The complete formulas and interpretation rules are recorded in
 [`docs/feature-catalog.md`](docs/feature-catalog.md). The ordered definitions
@@ -100,6 +102,16 @@ deferred supervised stages are documented in
 The proposed shared-repository location, dynamic instance behaviour and safe
 pull-request sequence are documented in
 [`docs/integration-guide.md`](docs/integration-guide.md).
+
+The optional read-only comparison of committed `greedy` and `dp_simple` scores,
+including its validation procedure and scientific limits, is documented in
+[`docs/performance-methodology.md`](docs/performance-methodology.md).
+Complete algorithm result folders are discovered dynamically; incomplete sets
+are reported but cannot silently enter the comparison.
+
+The Scientific validation tab exports both machine-readable JSON/CSV artifacts
+and a deterministic Markdown academic summary with scope, PCA evidence,
+validation diagnostics, score comparison and explicit interpretation limits.
 
 PCA input preparation is documented in
 [`docs/analysis-methodology.md`](docs/analysis-methodology.md). The full
