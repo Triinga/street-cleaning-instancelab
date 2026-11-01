@@ -1,0 +1,325 @@
+"""Streamlit entry point for the InstanceLab exploratory dashboard."""
+
+import os
+from pathlib import Path
+
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from instancelab import (
+    DEFAULT_PCA_FEATURES,
+    FEATURE_DEFINITIONS,
+    build_feature_table,
+    fit_pca_2d,
+    parse_instance,
+    preprocess_for_pca,
+    project_feature_table,
+    validate_instance,
+)
+from instancelab.adapters import load_shared_instances
+
+
+st.set_page_config(
+    page_title="InstanceLab",
+    page_icon="🧭",
+    layout="wide",
+)
+
+st.markdown(
+    """
+    <style>
+    .block-container { padding-top: 2.2rem; padding-bottom: 3rem; }
+    [data-testid="stMetric"] {
+        border: 1px solid #e2e8f0;
+        border-radius: 0.75rem;
+        padding: 0.8rem 1rem;
+        background: rgba(248, 250, 252, 0.55);
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+@st.cache_data(show_spinner=False)
+def analyze_repository(repository_path: str):
+    """Load read-only class data and return compact analysis artifacts."""
+
+    loaded = load_shared_instances(repository_path)
+    sources = tuple(source for source, _ in loaded)
+    table = build_feature_table(instance for _, instance in loaded)
+    projection = fit_pca_2d(preprocess_for_pca(table))
+    return sources, table, projection
+
+
+st.title("InstanceLab")
+st.caption(
+    "Validated CLIPP instance characteristics and an unsupervised PCA "
+    "feature-space projection."
+)
+
+st.sidebar.header("Data source")
+repository_path = st.sidebar.text_input(
+    "Shared repository path",
+    value=os.environ.get("CLIPP_SHARED_REPO", ""),
+    placeholder=r"C:\path\to\street-cleaning-optimization",
+)
+st.sidebar.caption("The shared repository is read only; InstanceLab writes no data there.")
+if st.sidebar.button("Reload repository instances", width="stretch"):
+    analyze_repository.clear()
+    st.rerun()
+
+st.sidebar.divider()
+st.sidebar.header("Add one instance")
+uploaded_file = st.sidebar.file_uploader(
+    "CLIPP text file",
+    type=("txt",),
+    help="The file is validated in memory and is not written to either repository.",
+)
+
+if not repository_path:
+    st.info(
+        "Enter the local shared-repository path in the sidebar or set "
+        "`CLIPP_SHARED_REPO` before starting Streamlit."
+    )
+    st.stop()
+
+try:
+    with st.spinner("Reading, validating and analysing instances…"):
+        sources, feature_table, pca_result = analyze_repository(repository_path)
+except (OSError, ValueError) as error:
+    st.error(f"Analysis stopped: {error}")
+    st.stop()
+
+metadata = pd.DataFrame(
+    {
+        "name": [source.name for source in sources],
+        "group": [source.group for source in sources],
+        "path": [str(source.path) for source in sources],
+    }
+)
+features = pd.DataFrame(feature_table.values, columns=feature_table.feature_names)
+coordinates = pd.DataFrame(pca_result.coordinates, columns=("pc1", "pc2"))
+instance_data = pd.concat((metadata, features, coordinates), axis=1)
+
+if uploaded_file is not None:
+    try:
+        uploaded_text = uploaded_file.getvalue().decode("utf-8-sig")
+        uploaded_instance = parse_instance(uploaded_text, source=uploaded_file.name)
+        upload_issues = validate_instance(uploaded_instance)
+        if upload_issues:
+            st.sidebar.error(f"Invalid instance: {len(upload_issues)} issue(s)")
+            with st.sidebar.expander("Validation details"):
+                for issue in upload_issues:
+                    st.write(f"**{issue.code}:** {issue.message}")
+        else:
+            uploaded_table = build_feature_table((uploaded_instance,))
+            uploaded_coordinate = project_feature_table(uploaded_table, pca_result)[0]
+            display_name = Path(uploaded_file.name).stem
+            if display_name in set(instance_data["name"]):
+                display_name = f"{display_name} (uploaded)"
+            uploaded_values = uploaded_table.as_rows()[0]
+            uploaded_values.pop("source")
+            uploaded_row = {
+                "name": display_name,
+                "group": "uploaded",
+                "path": "In-memory upload",
+                **uploaded_values,
+                "pc1": uploaded_coordinate[0],
+                "pc2": uploaded_coordinate[1],
+            }
+            instance_data = pd.concat(
+                (instance_data, pd.DataFrame((uploaded_row,))),
+                ignore_index=True,
+            )
+            st.sidebar.success(
+                "Valid instance projected with the existing reference PCA."
+            )
+            st.sidebar.caption(
+                f"PC1 = {uploaded_coordinate[0]:.3f}, "
+                f"PC2 = {uploaded_coordinate[1]:.3f}. "
+                "The PCA axes were not re-fitted."
+            )
+    except (UnicodeDecodeError, OSError, ValueError) as error:
+        st.sidebar.error(f"Upload could not be analysed: {error}")
+
+metric_1, metric_2, metric_3, metric_4 = st.columns(4)
+metric_1.metric("Reference set", len(sources))
+metric_2.metric("Displayed points", len(instance_data))
+metric_3.metric("Catalog features", len(feature_table.feature_names))
+metric_4.metric(
+    "2D variance retained",
+    f"{pca_result.total_explained_variance_ratio:.1%}",
+)
+
+space_tab, compare_tab, details_tab, interpretation_tab = st.tabs(
+    ("Instance space", "Compare instances", "Instance details", "Interpretation")
+)
+
+with space_tab:
+    st.subheader("2D PCA instance space")
+    st.caption(
+        "Each point is one validated instance. Distance means similarity under "
+        "the selected and standardized characteristics—not algorithm performance."
+    )
+    control_1, control_2 = st.columns((3, 1))
+    with control_1:
+        selected_groups = st.multiselect(
+            "Visible instance types",
+            options=instance_data["group"].drop_duplicates().tolist(),
+            default=instance_data["group"].drop_duplicates().tolist(),
+        )
+    with control_2:
+        show_labels = st.checkbox("Show point labels", value=False)
+
+    plot_data = instance_data.loc[instance_data["group"].isin(selected_groups)]
+    figure = px.scatter(
+        plot_data,
+        x="pc1",
+        y="pc2",
+        color="group",
+        symbol="group",
+        text="name" if show_labels else None,
+        hover_name="name",
+        hover_data={
+            "group": True,
+            "num_junctions": ":,.0f",
+            "num_streets": ":,.0f",
+            "num_vehicles": ":,.0f",
+            "mandatory_service_fraction": ":.3f",
+            "pc1": ":.3f",
+            "pc2": ":.3f",
+        },
+        color_discrete_map={
+            "synthetic": "#f59e0b",
+            "real": "#2563eb",
+            "uploaded": "#7c3aed",
+        },
+        symbol_map={"synthetic": "circle", "real": "diamond", "uploaded": "star"},
+        labels={"group": "Instance type"},
+    )
+    figure.update_traces(
+        marker={"size": 13, "line": {"width": 1, "color": "white"}},
+        textposition="top center",
+    )
+    figure.update_layout(
+        height=620,
+        legend_title_text="Instance type",
+        xaxis_title=(
+            f"PC1 ({pca_result.explained_variance_ratio[0]:.1%} variance)"
+        ),
+        yaxis_title=(
+            f"PC2 ({pca_result.explained_variance_ratio[1]:.1%} variance)"
+        ),
+    )
+    figure.add_hline(y=0, line_width=1, line_dash="dot", line_color="#94a3b8")
+    figure.add_vline(x=0, line_width=1, line_dash="dot", line_color="#94a3b8")
+    st.plotly_chart(figure, width="stretch")
+
+with compare_tab:
+    st.subheader("Instance comparison")
+    default_names = instance_data["name"].head(5).tolist()
+    selected_names = st.multiselect(
+        "Instances",
+        options=instance_data["name"].tolist(),
+        default=default_names,
+    )
+    display_columns = [
+        "name",
+        "group",
+        "num_junctions",
+        "num_streets",
+        "num_vehicles",
+        "mandatory_service_fraction",
+        "bidirectional_street_fraction",
+        "mandatory_length_per_vehicle",
+        "mean_mandatory_fleet_coverage",
+        "pc1",
+        "pc2",
+    ]
+    comparison = instance_data.loc[
+        instance_data["name"].isin(selected_names), display_columns
+    ]
+    st.dataframe(comparison, hide_index=True, width="stretch")
+    st.download_button(
+        "Download full feature table (CSV)",
+        data=instance_data.drop(columns=["path"]).to_csv(index=False),
+        file_name="instancelab_features.csv",
+        mime="text/csv",
+    )
+
+with details_tab:
+    st.subheader("Inspect one instance")
+    selected_instance = st.selectbox("Instance", instance_data["name"].tolist())
+    selected_row = instance_data.loc[
+        instance_data["name"] == selected_instance
+    ].iloc[0]
+    detail_1, detail_2, detail_3, detail_4 = st.columns(4)
+    detail_1.metric("Junctions", f"{selected_row['num_junctions']:,.0f}")
+    detail_2.metric("Streets", f"{selected_row['num_streets']:,.0f}")
+    detail_3.metric("Vehicles", f"{selected_row['num_vehicles']:,.0f}")
+    detail_4.metric(
+        "Mandatory service",
+        f"{selected_row['mandatory_service_fraction']:.1%}",
+    )
+    st.caption(
+        f"PCA position: PC1 = {selected_row['pc1']:.3f}, "
+        f"PC2 = {selected_row['pc2']:.3f}"
+    )
+    feature_details = pd.DataFrame(
+        {
+            "group": [definition.group for definition in FEATURE_DEFINITIONS],
+            "feature": [definition.name for definition in FEATURE_DEFINITIONS],
+            "value": [selected_row[definition.name] for definition in FEATURE_DEFINITIONS],
+            "meaning": [definition.description for definition in FEATURE_DEFINITIONS],
+        }
+    )
+    st.dataframe(feature_details, hide_index=True, width="stretch")
+
+with interpretation_tab:
+    st.subheader("What shapes PC1 and PC2?")
+    st.caption(
+        "Loadings show contribution and direction. Positive does not mean good, "
+        "and negative does not mean bad."
+    )
+    loading_table = pd.DataFrame(pca_result.loading_rows())
+    long_loadings = loading_table.melt(
+        id_vars="feature",
+        value_vars=("pc1_loading", "pc2_loading"),
+        var_name="component",
+        value_name="loading",
+    )
+    loading_figure = px.bar(
+        long_loadings,
+        x="loading",
+        y="feature",
+        color="component",
+        barmode="group",
+        orientation="h",
+        color_discrete_map={
+            "pc1_loading": "#2563eb",
+            "pc2_loading": "#f59e0b",
+        },
+    )
+    loading_figure.update_layout(height=560, yaxis_title=None, legend_title_text="Axis")
+    st.plotly_chart(loading_figure, width="stretch")
+
+    st.subheader("Selected PCA inputs")
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "feature": [feature.name for feature in DEFAULT_PCA_FEATURES],
+                "transformation": [
+                    feature.transformation for feature in DEFAULT_PCA_FEATURES
+                ],
+                "reason": [feature.rationale for feature in DEFAULT_PCA_FEATURES],
+            }
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    st.warning(
+        f"This is exploratory unsupervised PCA on a small {len(sources)}-instance "
+        "reference set. It is not an algorithm footprint or performance predictor."
+    )

@@ -9,7 +9,8 @@ deferred to later milestones.
 ## Requirements
 
 - Python 3.11+
-- No third-party runtime dependency for the core and feature milestones
+- NumPy for PCA
+- Pandas, Plotly and Streamlit for the local dashboard
 
 ## Setup and unit tests
 
@@ -19,6 +20,22 @@ python -m venv .venv
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
+
+## Run the dashboard
+
+Point InstanceLab at a read-only checkout of the shared repository and start
+Streamlit:
+
+```powershell
+$env:CLIPP_SHARED_REPO = "C:\path\to\street-cleaning-optimization"
+streamlit run app.py
+```
+
+The dashboard displays the 2D PCA instance space, a comparison table, feature
+loadings and the explained variance retained by the projection. A new CLIPP
+text file can be uploaded and validated in memory; a valid upload is projected
+with the existing reference preprocessing and PCA axes without modifying either
+repository or silently re-fitting the model.
 
 ## Tests against the shared class repository
 
@@ -36,6 +53,10 @@ To execute the complete suite with shared instances enabled:
 $env:CLIPP_SHARED_REPO = "C:\path\to\street-cleaning-optimization"
 python -m unittest discover -s tests -v
 ```
+
+GitHub Actions also runs the deterministic suite on Python 3.11 for every push
+and pull request. Shared-data integration tests remain local and activate only
+when `CLIPP_SHARED_REPO` is configured.
 
 ## Current scientific scope
 
@@ -60,3 +81,10 @@ methodology. Algorithm footprints will require adequate performance data.
 The complete formulas and interpretation rules are recorded in
 [`docs/feature-catalog.md`](docs/feature-catalog.md). The ordered definitions
 are also available programmatically through `instancelab.FEATURE_DEFINITIONS`.
+
+PCA input preparation is documented in
+[`docs/analysis-methodology.md`](docs/analysis-methodology.md). The full
+22-feature table is preserved for comparison, while a documented 9-feature
+subset is log-transformed where necessary and standardized before projection.
+The 2D PCA implementation uses NumPy SVD and exposes coordinates, feature
+loadings, explained variance and reproducible projection of new instances.

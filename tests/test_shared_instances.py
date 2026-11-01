@@ -1,9 +1,13 @@
 import os
+from math import isclose
 from pathlib import Path
 import unittest
 
+from instancelab.adapters import discover_shared_instances
+from instancelab.analysis import build_feature_table, preprocess_for_pca
 from instancelab.clipp import read_instance
 from instancelab.features import FEATURE_NAMES, extract_features
+from instancelab.pca import fit_pca_2d, project_feature_table
 from instancelab.validation import validate_instance
 
 
@@ -18,16 +22,10 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
             raise unittest.SkipTest(f"Shared instance directory not found under {cls.root}")
 
     def test_all_committed_class_instances_parse_and_validate(self):
-        synthetic = sorted(
-            (self.root / "data/input/syntetic_generated").glob("instance_*.txt")
-        )
-        real = sorted(
-            (self.root / "data/input/real_instances").glob("*/instance.txt")
-        )
-        self.assertGreater(len(synthetic), 0, "No synthetic CLIPP instances discovered")
-        self.assertGreater(len(real), 0, "No real CLIPP instances discovered")
+        sources = discover_shared_instances(self.root)
 
-        for path in [*synthetic, *real]:
+        for source in sources:
+            path = source.path
             with self.subTest(instance=str(path.relative_to(self.root))):
                 instance = read_instance(path)
                 self.assertEqual(validate_instance(instance), ())
@@ -70,6 +68,32 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
                 self.assertEqual(tuple(features.as_dict()), FEATURE_NAMES)
                 self.assertEqual(features["num_streets"], float(len(instance.streets)))
                 self.assertGreater(features["directed_arc_to_junction_ratio"], 0.0)
+
+    def test_real_analysis_matrix_is_standardized(self):
+        paths = [source.path for source in discover_shared_instances(self.root)]
+
+        table = build_feature_table(read_instance(path) for path in paths)
+        prepared = preprocess_for_pca(table)
+
+        self.assertEqual(len(table.values), len(paths))
+        self.assertEqual(len(table.feature_names), 22)
+        self.assertEqual(len(prepared.feature_names), 9)
+        for column in range(len(prepared.feature_names)):
+            values = [row[column] for row in prepared.standardized_values]
+            self.assertTrue(isclose(sum(values) / len(values), 0.0, abs_tol=1e-12))
+            variance = sum(value**2 for value in values) / len(values)
+            self.assertTrue(isclose(variance, 1.0, abs_tol=1e-12))
+
+        projection = fit_pca_2d(prepared)
+        self.assertEqual(len(projection.coordinates), len(paths))
+        self.assertGreater(projection.explained_variance_ratio[0], 0.0)
+        self.assertGreater(projection.explained_variance_ratio[1], 0.0)
+        self.assertLessEqual(projection.total_explained_variance_ratio, 1.0 + 1e-12)
+
+        repeated = project_feature_table(table, projection)
+        for expected, actual in zip(projection.coordinates, repeated, strict=True):
+            self.assertTrue(isclose(expected[0], actual[0], abs_tol=1e-12))
+            self.assertTrue(isclose(expected[1], actual[1], abs_tol=1e-12))
 
 
 if __name__ == "__main__":
