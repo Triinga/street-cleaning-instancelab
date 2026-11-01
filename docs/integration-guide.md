@@ -25,8 +25,10 @@ street-cleaning-optimization/
 ```
 
 The repository-specific code stays in
-`src/instancelab/adapters/shared_repository.py`. Parsing, validation, feature
-extraction, PCA and diagnostics remain independent of the shared repository.
+`src/instancelab/adapters/shared_repository.py` and
+`src/instancelab/adapters/shared_results.py`. Parsing, validation, feature
+extraction, PCA, diagnostics, reporting and performance relationships remain
+independent of the shared repository.
 
 When launched from the shared repository or from a nested `tools/instancelab`
 directory, InstanceLab can detect the nearest parent containing `data/input`.
@@ -49,6 +51,40 @@ directory, InstanceLab can detect the nearest parent containing `data/input`.
 - An uploaded one-off instance behaves differently: it is projected onto the
   existing fitted axes and does not change the reference PCA.
 
+## Behaviour when algorithm results change
+
+- Algorithm folders containing `*_solution.txt` files under `data/output` are
+  discovered dynamically; algorithm names are not hard-coded in the dashboard.
+- Every stored route is parsed, validated and re-scored in memory using the
+  shared objective definition reproduced by the standalone adapter.
+- An algorithm enters the comparison only when it has one valid solution for
+  every current reference instance. Incomplete or invalid result sets are named
+  and excluded instead of biasing the comparison.
+- Adding a new reference instance may temporarily make existing algorithm sets
+  incomplete. Feature extraction and PCA still run; algorithm comparison uses
+  only complete result sets.
+- Comparable execution times are not inferred from solution files. Runtime
+  analysis remains unavailable until repeated timing data are stored explicitly.
+
+## Dependency boundary in the shared repository
+
+InstanceLab keeps its own `pyproject.toml` under `tools/instancelab`. From that
+directory, reviewers can create an isolated Python 3.11 environment and install
+only the tool's dependencies:
+
+```powershell
+cd tools\instancelab
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e .
+$env:CLIPP_SHARED_REPO = (Resolve-Path ..\..)
+python -m unittest discover -s tests -v
+streamlit run app.py
+```
+
+This avoids adding Streamlit, Plotly, Pandas or NumPy requirements to the shared
+solver package itself.
+
 ## Pull-request process
 
 1. Create or link a shared-repository issue with scope and acceptance criteria.
@@ -65,3 +101,17 @@ directory, InstanceLab can detect the nearest parent containing `data/input`.
 The integration PR should not refactor the shared parser or solver code unless a
 separate reviewed issue requires it. Keeping the first PR additive makes review
 and rollback safer.
+
+## Pull-request acceptance checklist
+
+- Python 3.11 installation succeeds from `tools/instancelab/pyproject.toml`.
+- Deterministic unit tests and read-only shared-data integration tests pass.
+- The largest current class instance parses, validates and extracts features.
+- The dashboard loads the current reference collection and names excluded data.
+- Adding or editing a recognized instance invalidates the cached analysis.
+- Complete algorithm result folders are compared; incomplete folders are named
+  and excluded.
+- No `.venv`, cache, secret, downloaded export, generated analysis data or local
+  absolute path is included.
+- The PR changes only the additive InstanceLab tool and explicitly documented
+  shared README instructions.

@@ -1,10 +1,15 @@
 # street-cleaning-instancelab
 
-Instance Space Analysis foundations for CLIPP street-cleaning optimization
-instances. The project currently contains a canonical data model, a standalone
-CLIPP reader, semantic validation, deterministic feature extraction, instance
-comparison and automated tests. Dashboard and PCA work remain intentionally
-deferred to later milestones.
+InstanceLab is a standalone, integration-ready analysis tool for CLIPP
+street-cleaning optimization instances. It provides a canonical data model,
+standalone parsing and semantic validation, 22 deterministic characteristics,
+instance comparison, an exploratory 2D PCA feature-space projection, scientific
+sensitivity diagnostics, optional descriptive algorithm-score analysis and
+reproducible exports through a Streamlit and Plotly dashboard.
+
+The implementation deliberately distinguishes this feature-space foundation
+from full supervised Instance Space Analysis. It does not claim algorithm
+footprints or performance prediction from the current small result set.
 
 ## Requirements
 
@@ -30,6 +35,10 @@ Streamlit:
 $env:CLIPP_SHARED_REPO = "C:\path\to\street-cleaning-optimization"
 streamlit run app.py
 ```
+
+Use the sidebar Reload button after changing recognized instance or solution
+files. The shared repository is treated as an input source; InstanceLab does not
+write analysis data there.
 
 The dashboard displays the 2D PCA instance space, a comparison table, feature
 loadings and the explained variance retained by the projection. A new CLIPP
@@ -112,6 +121,9 @@ are reported but cannot silently enter the comparison.
 The Scientific validation tab exports both machine-readable JSON/CSV artifacts
 and a deterministic Markdown academic summary with scope, PCA evidence,
 validation diagnostics, score comparison and explicit interpretation limits.
+
+A shared-repository integration checklist is available in
+[`docs/integration-guide.md`](docs/integration-guide.md).
 
 PCA input preparation is documented in
 [`docs/analysis-methodology.md`](docs/analysis-methodology.md). The full
