@@ -87,6 +87,10 @@ The complete formulas and interpretation rules are recorded in
 [`docs/feature-catalog.md`](docs/feature-catalog.md). The ordered definitions
 are also available programmatically through `instancelab.FEATURE_DEFINITIONS`.
 
+The adopted ISA principles, professor-provided references and deliberately
+deferred supervised stages are documented in
+[`docs/research-basis.md`](docs/research-basis.md).
+
 PCA input preparation is documented in
 [`docs/analysis-methodology.md`](docs/analysis-methodology.md). The full
 22-feature table is preserved for comparison, while a documented 9-feature

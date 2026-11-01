@@ -30,6 +30,10 @@ from .features import (
 )
 from .model import Instance, Street
 from .pca import PCAResult, fit_pca_2d, project_feature_table
+from .reporting import (
+    ANALYSIS_REPORT_SCHEMA_VERSION,
+    build_reproducibility_report,
+)
 from .validation import ValidationIssue, validate_instance
 
 __all__ = [
@@ -37,6 +41,7 @@ __all__ = [
     "DEFAULT_CORRELATION_THRESHOLD",
     "FEATURE_DEFINITIONS",
     "FEATURE_NAMES",
+    "ANALYSIS_REPORT_SCHEMA_VERSION",
     "AnalysisError",
     "AnalysisFeature",
     "CorrelationPair",
@@ -55,6 +60,7 @@ __all__ = [
     "ValidationReport",
     "apply_fitted_preprocessing",
     "build_feature_table",
+    "build_reproducibility_report",
     "build_validation_report",
     "compare_instances",
     "extract_features",

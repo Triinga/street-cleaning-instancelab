@@ -1,3 +1,4 @@
+import json
 import os
 from math import isclose
 from pathlib import Path
@@ -5,6 +6,7 @@ import unittest
 
 from instancelab.adapters import discover_shared_instances
 from instancelab.analysis import build_feature_table, preprocess_for_pca
+from instancelab.reporting import build_reproducibility_report
 from instancelab.clipp import read_instance
 from instancelab.diagnostics import build_validation_report
 from instancelab.features import FEATURE_NAMES, extract_features
@@ -71,7 +73,8 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
                 self.assertGreater(features["directed_arc_to_junction_ratio"], 0.0)
 
     def test_real_analysis_matrix_is_standardized(self):
-        paths = [source.path for source in discover_shared_instances(self.root)]
+        sources = discover_shared_instances(self.root)
+        paths = [source.path for source in sources]
 
         table = build_feature_table(read_instance(path) for path in paths)
         prepared = preprocess_for_pca(table)
@@ -101,6 +104,17 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         self.assertEqual(len(report.stability_folds), len(paths))
         self.assertGreaterEqual(report.minimum_subspace_similarity, 0.0)
         self.assertLessEqual(report.mean_subspace_similarity, 1.0)
+
+        export = build_reproducibility_report(
+            [source.name for source in sources],
+            [source.group for source in sources],
+            table,
+            projection,
+            report,
+        )
+        serialized = json.dumps(export)
+        self.assertEqual(export["scope"]["reference_instance_count"], len(paths))
+        self.assertNotIn(str(self.root), serialized)
 
 
 if __name__ == "__main__":

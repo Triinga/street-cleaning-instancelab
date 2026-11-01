@@ -1,5 +1,6 @@
 """Streamlit entry point for the InstanceLab exploratory dashboard."""
 
+import json
 import os
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from instancelab import (
     DEFAULT_PCA_FEATURES,
     FEATURE_DEFINITIONS,
     build_feature_table,
+    build_reproducibility_report,
     build_validation_report,
     fit_pca_2d,
     parse_instance,
@@ -106,6 +108,13 @@ metadata = pd.DataFrame(
 features = pd.DataFrame(feature_table.values, columns=feature_table.feature_names)
 coordinates = pd.DataFrame(pca_result.coordinates, columns=("pc1", "pc2"))
 instance_data = pd.concat((metadata, features, coordinates), axis=1)
+reproducibility_report = build_reproducibility_report(
+    metadata["name"].tolist(),
+    metadata["group"].tolist(),
+    feature_table,
+    pca_result,
+    validation_report,
+)
 
 if uploaded_file is not None:
     try:
@@ -333,6 +342,24 @@ with interpretation_tab:
         f"This is exploratory unsupervised PCA on a small {len(sources)}-instance "
         "reference set. It is not an algorithm footprint or performance predictor."
     )
+    with st.expander("Research basis and current scope"):
+        st.markdown(
+            """
+            Full Instance Space Analysis relates measurable instance features to
+            algorithm performance and can construct regions of good performance
+            called *algorithm footprints*. InstanceLab currently implements the
+            validated feature-space foundation only: characteristics, comparison,
+            an unsupervised 2D PCA projection and sensitivity diagnostics.
+
+            This deliberate boundary follows the professor's references:
+            [Gurobi stress-testing webinar](https://www.gurobi.com/resources/webinar-events/stress-testing-algorithms-kate-smith-miles-replay/),
+            [InstanceSpace toolkit](https://github.com/andremun/InstanceSpace),
+            [MATILDA](https://matilda.unimelb.edu.au/) and
+            [OPTIMA](https://optima.org.au/instance/).
+            Algorithm footprints and performance prediction remain deferred until
+            adequate algorithm-score or execution-time data are available.
+            """
+        )
 
 with validation_tab:
     st.subheader("Scientific validation diagnostics")
@@ -382,22 +409,22 @@ with validation_tab:
     correlation_figure.update_layout(height=650)
     st.plotly_chart(correlation_figure, width="stretch")
 
+    correlation_pairs_frame = pd.DataFrame(
+        {
+            "feature_1": [
+                pair.left for pair in validation_report.high_correlations
+            ],
+            "feature_2": [
+                pair.right for pair in validation_report.high_correlations
+            ],
+            "pearson_r": [
+                pair.correlation for pair in validation_report.high_correlations
+            ],
+        }
+    )
     if validation_report.high_correlations:
         st.dataframe(
-            pd.DataFrame(
-                {
-                    "feature_1": [
-                        pair.left for pair in validation_report.high_correlations
-                    ],
-                    "feature_2": [
-                        pair.right for pair in validation_report.high_correlations
-                    ],
-                    "pearson_r": [
-                        pair.correlation
-                        for pair in validation_report.high_correlations
-                    ],
-                }
-            ),
+            correlation_pairs_frame,
             hide_index=True,
             width="stretch",
         )
@@ -411,6 +438,40 @@ with validation_tab:
         source_value: source.name
         for source_value, source in zip(feature_table.sources, sources, strict=True)
     }
+    extremeness_frame = pd.DataFrame(
+        {
+            "instance": [
+                source_names[row.source] for row in validation_report.extremeness
+            ],
+            "rms_z_score": [
+                row.rms_z_score for row in validation_report.extremeness
+            ],
+            "largest_abs_z": [
+                row.max_abs_z_score for row in validation_report.extremeness
+            ],
+            "driving_feature": [
+                row.dominant_feature for row in validation_report.extremeness
+            ],
+            "signed_z": [
+                row.dominant_z_score for row in validation_report.extremeness
+            ],
+        }
+    )
+    stability_frame = pd.DataFrame(
+        {
+            "omitted_instance": [
+                source_names[fold.omitted_source]
+                for fold in validation_report.stability_folds
+            ],
+            "subspace_similarity": [
+                fold.subspace_similarity
+                for fold in validation_report.stability_folds
+            ],
+            "variance_retained": [
+                fold.variance_retained for fold in validation_report.stability_folds
+            ],
+        }
+    ).sort_values("subspace_similarity")
     left_column, right_column = st.columns(2)
     with left_column:
         st.subheader("Most extreme reference rows")
@@ -419,26 +480,7 @@ with validation_tab:
             "A high value is a review signal, not proof of an invalid outlier."
         )
         st.dataframe(
-            pd.DataFrame(
-                {
-                    "instance": [
-                        source_names[row.source]
-                        for row in validation_report.extremeness
-                    ],
-                    "rms_z_score": [
-                        row.rms_z_score for row in validation_report.extremeness
-                    ],
-                    "largest_abs_z": [
-                        row.max_abs_z_score for row in validation_report.extremeness
-                    ],
-                    "driving_feature": [
-                        row.dominant_feature for row in validation_report.extremeness
-                    ],
-                    "signed_z": [
-                        row.dominant_z_score for row in validation_report.extremeness
-                    ],
-                }
-            ).round(4),
+            extremeness_frame.round(4),
             hide_index=True,
             width="stretch",
         )
@@ -449,22 +491,6 @@ with validation_tab:
             "Each row re-fits PCA after omitting that instance. Subspace similarity "
             "is sign- and rotation-invariant; 1.0 means unchanged 2D axes."
         )
-        stability_frame = pd.DataFrame(
-            {
-                "omitted_instance": [
-                    source_names[fold.omitted_source]
-                    for fold in validation_report.stability_folds
-                ],
-                "subspace_similarity": [
-                    fold.subspace_similarity
-                    for fold in validation_report.stability_folds
-                ],
-                "variance_retained": [
-                    fold.variance_retained
-                    for fold in validation_report.stability_folds
-                ],
-            }
-        ).sort_values("subspace_similarity")
         st.dataframe(
             stability_frame.round(4),
             hide_index=True,
@@ -477,3 +503,49 @@ with validation_tab:
         f"{retained_low:.1%} to {retained_high:.1%}. Interpret all diagnostics "
         "together with the small reference-set limitation."
     )
+
+    st.subheader("Reproducible exports")
+    st.caption(
+        "Exports contain reference-instance names and scientific results, but no "
+        "local filesystem paths. Uploaded points are intentionally excluded from "
+        "the fitted reference report."
+    )
+    export_1, export_2, export_3, export_4 = st.columns(4)
+    with export_1:
+        st.download_button(
+            "Full report (JSON)",
+            data=json.dumps(
+                reproducibility_report,
+                indent=2,
+                sort_keys=True,
+            ),
+            file_name="instancelab_analysis_report.json",
+            mime="application/json",
+            width="stretch",
+        )
+    with export_2:
+        st.download_button(
+            "PCA coordinates (CSV)",
+            data=instance_data.iloc[: len(sources)][
+                ["name", "group", "pc1", "pc2"]
+            ].to_csv(index=False),
+            file_name="instancelab_pca_coordinates.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+    with export_3:
+        st.download_button(
+            "Extremeness (CSV)",
+            data=extremeness_frame.to_csv(index=False),
+            file_name="instancelab_extremeness.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+    with export_4:
+        st.download_button(
+            "LOO stability (CSV)",
+            data=stability_frame.to_csv(index=False),
+            file_name="instancelab_loo_stability.csv",
+            mime="text/csv",
+            width="stretch",
+        )
