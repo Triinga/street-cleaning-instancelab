@@ -40,7 +40,26 @@ class FeatureExtractionTests(unittest.TestCase):
         self.assertEqual(features["large_vehicle_fraction"], 0.5)
         self.assertEqual(features["mandatory_length_per_vehicle"], 50.0)
         self.assertEqual(features["mean_mandatory_fleet_coverage"], 1.0)
+        # Mandatory street 0-1 takes 10 s; 10 s out, return 10 s: round trip 20 s.
+        self.assertAlmostEqual(features["mandatory_time_pressure"], 10 / 200)
+        self.assertAlmostEqual(features["service_time_pressure"], 30 / 200)
+        self.assertAlmostEqual(features["mean_mandatory_round_trip_ratio"], 0.2)
+        self.assertAlmostEqual(features["max_mandatory_round_trip_ratio"], 0.2)
         self.assertTrue(all(isfinite(value) for value in features.values))
+
+    def test_round_trip_uses_shortest_depot_paths(self):
+        text = (
+            "4 4 100 1 0 1.0\n"
+            "0 1 1 5 0 C 0\n"
+            "1 2 1 10 100 M 10\n"
+            "2 3 1 5 0 C 0\n"
+            "3 0 1 5 0 C 0\n"
+            "S\n"
+        )
+        features = extract_features(parse_instance(text))
+
+        self.assertAlmostEqual(features["mean_mandatory_round_trip_ratio"], 0.25)
+        self.assertAlmostEqual(features["mandatory_time_pressure"], 0.10)
 
     def test_builds_stable_comparison_table(self):
         second = replace(self.instance, source="second.txt")

@@ -2,6 +2,8 @@
 
 from .analysis import (
     DEFAULT_PCA_FEATURES,
+    PERFORMANCE_FEATURES,
+    TIME_PRESSURE_FEATURES,
     AnalysisError,
     AnalysisFeature,
     FeatureTable,
@@ -46,6 +48,8 @@ from .validation import ValidationIssue, validate_instance
 
 __all__ = [
     "DEFAULT_PCA_FEATURES",
+    "PERFORMANCE_FEATURES",
+    "TIME_PRESSURE_FEATURES",
     "DEFAULT_CORRELATION_THRESHOLD",
     "FEATURE_DEFINITIONS",
     "FEATURE_NAMES",

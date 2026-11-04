@@ -29,6 +29,23 @@ from instancelab.adapters import (
     scan_shared_algorithm_results,
     shared_repository_fingerprint,
 )
+from instancelab.analysis import FeatureTable
+from instancelab.timing import attach_execution_times, read_timing_csv, stale_timings
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_TIMING_CSV = PROJECT_ROOT / "results" / "timing" / "results.csv"
+
+
+def file_fingerprint(paths) -> tuple[tuple[str, int, int], ...]:
+    """Cache key for InstanceLab-owned inputs (the timing file)."""
+
+    fingerprint = []
+    for path in paths:
+        if path.is_file():
+            status = path.stat()
+            fingerprint.append((str(path), status.st_size, status.st_mtime_ns))
+    return tuple(fingerprint)
 
 
 st.set_page_config(
@@ -57,12 +74,18 @@ st.markdown(
 def analyze_repository(
     repository_path: str,
     repository_revision: tuple[tuple[str, int, int], ...],
+    timing_path: str,
+    local_revision: tuple[tuple[str, int, int], ...],
 ):
-    """Load read-only class data and return compact analysis artifacts."""
+    """Load read-only class data and return compact analysis artifacts.
 
-    # repository_revision is intentionally part of the cache key. Its value
-    # changes when a recognized instance is added, removed or modified.
-    del repository_revision
+    Only instances published in the shared repository are analysed, and
+    scores come only from the solutions published there.
+    """
+
+    # The revision arguments are part of the cache key only. They change when
+    # a recognized instance, published result or timing file changes.
+    del repository_revision, local_revision
     scan = scan_shared_instances(repository_path)
     loaded = scan.loaded
     if not loaded:
@@ -73,14 +96,34 @@ def analyze_repository(
     table = build_feature_table(instance for _, instance in loaded)
     projection = fit_pca_2d(preprocess_for_pca(table))
     validation_report = build_validation_report(table)
-    result_scan = scan_shared_algorithm_results(repository_path, scan.loaded)
+
+    result_scan = scan_shared_algorithm_results(repository_path, loaded)
+    timings = ()
+    timing_error = None
+    if timing_path and Path(timing_path).is_file():
+        try:
+            timings = read_timing_csv(timing_path)
+        except (OSError, ValueError) as error:
+            timing_error = str(error)
+    results = attach_execution_times(result_scan.results, timings)
+    outdated_timings = stale_timings(result_scan.results, timings)
+
+    # Scores are compared on instances that have published results; a newly
+    # added instance without any result does not hide the comparison.
+    benchmarked = set(result_scan.benchmarked_instances)
+    rows = [index for index, source in enumerate(sources) if source.name in benchmarked]
+    benchmarked_table = FeatureTable(
+        sources=tuple(table.sources[index] for index in rows),
+        feature_names=table.feature_names,
+        values=tuple(table.values[index] for index in rows),
+    )
     performance_analysis = None
     performance_error = None
     try:
         performance_analysis = analyze_algorithm_performance(
-            table,
-            tuple(source.name for source in sources),
-            result_scan.results,
+            benchmarked_table,
+            tuple(sources[index].name for index in rows),
+            results,
         )
     except ValueError as error:
         performance_error = str(error)
@@ -93,6 +136,10 @@ def analyze_repository(
         performance_analysis,
         result_scan.failures,
         performance_error,
+        timings,
+        timing_error,
+        result_scan.unbenchmarked_instances,
+        outdated_timings,
     )
 
 
@@ -113,6 +160,11 @@ repository_path = st.sidebar.text_input(
     placeholder=r"C:\path\to\street-cleaning-optimization",
 )
 st.sidebar.caption("The shared repository is read only; InstanceLab writes no data there.")
+timing_path = st.sidebar.text_input(
+    "Execution-time file",
+    value=str(DEFAULT_TIMING_CSV),
+    help="Written by `python -m instancelab.timing` for published pairs only.",
+)
 if st.sidebar.button("Reload repository instances", width="stretch"):
     analyze_repository.clear()
     st.rerun()
@@ -135,6 +187,9 @@ if not repository_path:
 try:
     with st.spinner("Reading, validating and analysing instances…"):
         repository_revision = shared_repository_fingerprint(repository_path)
+        local_revision = file_fingerprint(
+            (Path(timing_path),) if timing_path else ()
+        )
         (
             sources,
             feature_table,
@@ -144,7 +199,16 @@ try:
             performance_analysis,
             performance_failures,
             performance_error,
-        ) = analyze_repository(repository_path, repository_revision)
+            timing_records,
+            timing_error,
+            unbenchmarked_instances,
+            outdated_timings,
+        ) = analyze_repository(
+            repository_path,
+            repository_revision,
+            timing_path,
+            local_revision,
+        )
 except (OSError, ValueError) as error:
     st.error(f"Analysis stopped: {error}")
     st.stop()
@@ -292,6 +356,7 @@ with space_tab:
             "num_streets": ":,.0f",
             "num_vehicles": ":,.0f",
             "mandatory_service_fraction": ":.3f",
+            "mandatory_time_pressure": ":.3f",
             "pc1": ":.3f",
             "pc2": ":.3f",
         },
@@ -300,7 +365,11 @@ with space_tab:
             "real": "#2563eb",
             "uploaded": "#7c3aed",
         },
-        symbol_map={"synthetic": "circle", "real": "diamond", "uploaded": "star"},
+        symbol_map={
+            "synthetic": "circle",
+            "real": "diamond",
+            "uploaded": "star",
+        },
         labels={"group": "Instance type"},
     )
     figure.update_traces(
@@ -339,6 +408,8 @@ with compare_tab:
         "bidirectional_street_fraction",
         "mandatory_length_per_vehicle",
         "mean_mandatory_fleet_coverage",
+        "mandatory_time_pressure",
+        "max_mandatory_round_trip_ratio",
         "pc1",
         "pc2",
     ]
@@ -443,8 +514,7 @@ with interpretation_tab:
             [MATILDA](https://matilda.unimelb.edu.au/) and
             [OPTIMA](https://optima.org.au/instance/).
             Algorithm footprints and performance prediction remain deferred until
-            more diverse algorithm outcomes and repeated, comparable timing data
-            are available.
+            published results cover more diverse instances and more algorithms.
             """
         )
 
@@ -563,7 +633,7 @@ with validation_tab:
     with left_column:
         st.subheader("Most extreme reference rows")
         st.caption(
-            "RMS z-score summarizes distance across the nine standardized inputs. "
+            f"RMS z-score summarizes distance across the {len(DEFAULT_PCA_FEATURES)} standardized inputs. "
             "A high value is a review signal, not proof of an invalid outlier."
         )
         st.dataframe(
@@ -653,6 +723,13 @@ with performance_tab:
         "footprints or predict future performance."
     )
 
+    if unbenchmarked_instances:
+        st.info(
+            f"{len(unbenchmarked_instances)} instance(s) have no published algorithm "
+            "results yet and are shown in the instance space only: "
+            + ", ".join(unbenchmarked_instances)
+        )
+
     if performance_failures:
         incomplete_algorithms = sorted(
             {failure.algorithm for failure in performance_failures}
@@ -715,7 +792,11 @@ with performance_tab:
         performance_1.metric("Algorithms", len(algorithms))
         performance_2.metric("Complete instances", len(score_frame))
         performance_3.metric("Highest mean score", best_summary.algorithm)
-        performance_4.metric("Execution times", "Not available")
+        timed_pairs = sum(summary.timed_count for summary in performance_analysis.summaries)
+        performance_4.metric(
+            "Timed published pairs",
+            f"{timed_pairs}/{len(algorithms) * len(score_frame)}",
+        )
         st.dataframe(summary_frame.round(4), hide_index=True, width="stretch")
 
         if best_summary.best_count == len(score_frame):
@@ -818,8 +899,8 @@ with performance_tab:
             )
             st.subheader("Feature-score relationships")
             st.caption(
-                "Pearson correlations are descriptive associations over only 15 "
-                "instances. The synthetic/real group split may drive part of an "
+                "Pearson correlations are descriptive associations over only "
+                f"{len(score_frame)} instances. The synthetic/real group split may drive part of an "
                 "association; these values do not establish causation or predictive "
                 "accuracy."
             )
@@ -845,7 +926,137 @@ with performance_tab:
             file_name="instancelab_algorithm_scores.csv",
             mime="text/csv",
         )
-        st.info(
-            "Execution-time analysis remains unavailable because comparable "
-            "timings were not stored with the committed solution sets."
+
+        st.subheader("Execution time")
+        st.caption(
+            "Published solutions carry no timings. `python -m instancelab.timing` "
+            "re-runs only the published (instance, algorithm) pairs and times the "
+            "algorithm call. A time is shown only when the re-run reproduced the "
+            "published score, so each time belongs to the scored solution. "
+            "Algorithms without published results are never executed."
         )
+        if timing_error:
+            st.error(f"Execution-time file could not be read: {timing_error}")
+        if not performance_analysis.execution_times_available:
+            st.info(
+                "No execution times are available yet. Run "
+                "`python -m instancelab.timing --shared-repo <path>` to measure "
+                "the published pairs."
+            )
+        else:
+            time_frame = pd.DataFrame(performance_analysis.time_rows())
+            time_summary = pd.DataFrame(
+                {
+                    "algorithm": [s.algorithm for s in performance_analysis.summaries],
+                    "timed_instances": [
+                        s.timed_count for s in performance_analysis.summaries
+                    ],
+                    "median_seconds": [
+                        s.median_seconds for s in performance_analysis.summaries
+                    ],
+                    "mean_seconds": [
+                        s.mean_seconds for s in performance_analysis.summaries
+                    ],
+                    "maximum_seconds": [
+                        s.maximum_seconds for s in performance_analysis.summaries
+                    ],
+                }
+            )
+            st.dataframe(time_summary.round(4), hide_index=True, width="stretch")
+            long_times = time_frame.melt(
+                id_vars="instance",
+                var_name="algorithm",
+                value_name="seconds",
+            ).dropna()
+            long_times = long_times.merge(
+                instance_data[["name", "group", "num_streets"]],
+                left_on="instance",
+                right_on="name",
+                how="left",
+            )
+            time_figure = px.scatter(
+                long_times,
+                x="num_streets",
+                y="seconds",
+                color="algorithm",
+                symbol="group",
+                hover_name="instance",
+                log_x=True,
+                log_y=True,
+                labels={"num_streets": "Streets (M)", "seconds": "Seconds"},
+            )
+            time_figure.update_traces(marker={"size": 12})
+            time_figure.update_layout(height=520)
+            st.plotly_chart(time_figure, width="stretch")
+            st.dataframe(time_frame.round(4), hide_index=True, width="stretch")
+
+            time_correlations = pd.DataFrame(
+                {
+                    "feature": [r.feature for r in performance_analysis.time_correlations],
+                    "algorithm": [
+                        r.algorithm for r in performance_analysis.time_correlations
+                    ],
+                    "pearson_r_log10_seconds": [
+                        r.pearson_r for r in performance_analysis.time_correlations
+                    ],
+                    "timed_instances": [
+                        r.timed_instances for r in performance_analysis.time_correlations
+                    ],
+                }
+            ).dropna(subset=["pearson_r_log10_seconds"])
+            if not time_correlations.empty:
+                st.subheader("Feature-time relationships")
+                st.caption(
+                    "Pearson r between each standardized PCA input and log10(seconds). "
+                    "Descriptive only; one run per pair on one machine."
+                )
+                st.dataframe(
+                    time_correlations.sort_values(
+                        "pearson_r_log10_seconds", key=abs, ascending=False
+                    ).round(4),
+                    hide_index=True,
+                    width="stretch",
+                )
+            st.download_button(
+                "Download execution times (CSV)",
+                data=time_frame.to_csv(index=False),
+                file_name="instancelab_execution_times.csv",
+                mime="text/csv",
+            )
+
+        outdated_keys = {(r.instance, r.algorithm) for r in outdated_timings}
+        unreproduced = [
+            record for record in timing_records
+            if record.status != "ok" or not record.score_matches
+            or (record.instance, record.algorithm) in outdated_keys
+        ]
+        if unreproduced:
+            with st.expander(
+                f"{len(unreproduced)} timed pair(s) without a reportable time"
+            ):
+                st.caption(
+                    "A differing re-run score means the published solution was "
+                    "produced by an earlier version of the algorithm code. A pair "
+                    "whose published solution changed after timing is listed until "
+                    "`python -m instancelab.timing --resume` measures it again."
+                )
+                st.dataframe(
+                    pd.DataFrame(
+                        {
+                            "instance": [r.instance for r in unreproduced],
+                            "algorithm": [r.algorithm for r in unreproduced],
+                            "status": [r.status for r in unreproduced],
+                            "published_score": [r.published_score for r in unreproduced],
+                            "re_run_score": [r.run_score for r in unreproduced],
+                            "re_run_seconds": [r.seconds for r in unreproduced],
+                            "reason": [
+                                "published solution changed after timing"
+                                if (r.instance, r.algorithm) in outdated_keys
+                                else r.reason
+                                for r in unreproduced
+                            ],
+                        }
+                    ).round(4),
+                    hide_index=True,
+                    width="stretch",
+                )

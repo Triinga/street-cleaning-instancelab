@@ -80,6 +80,33 @@ def discover_shared_instances(root: str | Path) -> tuple[InstanceSource, ...]:
     return discovered
 
 
+def scan_instance_sources(
+    sources: tuple[InstanceSource, ...],
+) -> SharedRepositoryScan:
+    """Load and validate explicit sources, reporting failures per file."""
+
+    loaded: list[tuple[InstanceSource, Instance]] = []
+    failures: list[InstanceLoadFailure] = []
+    for source in sources:
+        try:
+            instance = read_instance(source.path)
+            issues = validate_instance(instance)
+            if issues:
+                reason = "; ".join(
+                    f"{issue.code}: {issue.message}" for issue in issues
+                )
+                failures.append(InstanceLoadFailure(source, reason))
+            else:
+                loaded.append((source, instance))
+        except (OSError, ValueError) as error:
+            reason = str(error)
+            source_prefix = f"{source.path}:"
+            if reason.startswith(source_prefix):
+                reason = reason[len(source_prefix):].lstrip()
+            failures.append(InstanceLoadFailure(source, reason))
+    return SharedRepositoryScan(tuple(loaded), tuple(failures))
+
+
 def load_shared_instances(
     root: str | Path,
 ) -> tuple[tuple[InstanceSource, Instance], ...]:
@@ -117,24 +144,4 @@ def shared_repository_fingerprint(
 def scan_shared_instances(root: str | Path) -> SharedRepositoryScan:
     """Load and validate each discovered file without changing the repository."""
 
-    loaded: list[tuple[InstanceSource, Instance]] = []
-    failures: list[InstanceLoadFailure] = []
-    for source in discover_shared_instances(root):
-        try:
-            instance = read_instance(source.path)
-            issues = validate_instance(instance)
-            if issues:
-                reason = "; ".join(
-                    f"{issue.code}: {issue.message}" for issue in issues
-                )
-                failures.append(InstanceLoadFailure(source, reason))
-            else:
-                loaded.append((source, instance))
-        except (OSError, ValueError) as error:
-            reason = str(error)
-            source_prefix = f"{source.path}:"
-            if reason.startswith(source_prefix):
-                reason = reason[len(source_prefix):].lstrip()
-            failures.append(InstanceLoadFailure(source, reason))
-
-    return SharedRepositoryScan(tuple(loaded), tuple(failures))
+    return scan_instance_sources(discover_shared_instances(root))

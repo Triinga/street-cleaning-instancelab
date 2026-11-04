@@ -2,7 +2,7 @@
 
 InstanceLab is a standalone, integration-ready analysis tool for CLIPP
 street-cleaning optimization instances. It provides a canonical data model,
-standalone parsing and semantic validation, 22 deterministic characteristics,
+standalone parsing and semantic validation, 26 deterministic characteristics,
 instance comparison, an exploratory 2D PCA feature-space projection, scientific
 sensitivity diagnostics, optional descriptive algorithm-score analysis and
 reproducible exports through a Streamlit and Plotly dashboard.
@@ -78,6 +78,22 @@ GitHub Actions also runs the deterministic suite on Python 3.11 for every push
 and pull request. Shared-data integration tests remain local and activate only
 when `CLIPP_SHARED_REPO` is configured.
 
+## Execution times of published results
+
+Scores are always computed from the solutions published in the shared
+repository; InstanceLab does not run algorithms to produce results. Published
+files carry no timings, so the timing command re-runs only the published
+(instance, algorithm) pairs and times the algorithm call:
+
+```powershell
+python -m instancelab.timing --shared-repo "C:\path\to\street-cleaning-optimization" --workers 2
+```
+
+A time is shown only when the re-run reproduces the published score.
+Algorithms without published results are never executed. Output goes to
+`results/timing/` (see
+[`docs/performance-methodology.md`](docs/performance-methodology.md)).
+
 ## Current scientific scope
 
 The current feature set describes five defensible aspects of an instance:
@@ -86,18 +102,23 @@ The current feature set describes five defensible aspects of an instance:
 - graph sparsity, directionality and degree variation;
 - mandatory, optional and connector street composition;
 - service length, travel time and requirement distributions;
-- fleet composition, workload and capability coverage.
+- fleet composition, workload and capability coverage;
+- time pressure: mandatory work against the fleet time budget and the
+  fastest depot round trip of each mandatory street against `T`.
+
+Validation also rejects an instance whose mandatory street cannot be
+reached, cleaned and left within `T`.
 
 Raw counts preserve scale, while ratios and coefficients of variation support
 comparison between differently sized networks. Extraction validates every
-instance first and runs in `O(N + M + C)` time with `O(N)` auxiliary memory, which
+instance first and runs in `O((N + M) log N + C)` time with `O(N + M)` memory, which
 keeps it compatible with the largest class instance.
 
 These are instance characteristics, not algorithm-performance claims. The 2D
 PCA is an unsupervised feature-space projection, not the supervised PILOT
 projection or the complete Instance Space Analysis methodology. A separate,
-optional section descriptively compares the committed `greedy` and `dp_simple`
-scores. Algorithm footprints still require more diverse outcomes and repeated,
+optional section descriptively compares the published `greedy` and `dp_simple`
+scores and their measured execution times. Algorithm footprints still require more diverse outcomes and repeated,
 comparable benchmark data.
 
 The complete formulas and interpretation rules are recorded in
@@ -127,7 +148,7 @@ A shared-repository integration checklist is available in
 
 PCA input preparation is documented in
 [`docs/analysis-methodology.md`](docs/analysis-methodology.md). The full
-22-feature table is preserved for comparison, while a documented 9-feature
+26-feature table is preserved for comparison, while a documented 9-feature
 subset is log-transformed where necessary and standardized before projection.
 The 2D PCA implementation uses NumPy SVD and exposes coordinates, feature
 loadings, explained variance and reproducible projection of new instances.

@@ -3,7 +3,8 @@
 InstanceLab extracts a fixed, ordered vector of characteristics only after an
 instance passes structural and semantic validation. The catalog is intentionally
 small: every value has a clear interpretation for the street-cleaning problem
-and can be computed for the largest class instances in `O(N + M + C)` time.
+and can be computed for the largest class instances in `O((N + M) log N + C)`
+time; only the depot shortest paths need the logarithmic factor.
 
 ## Size and budget
 
@@ -47,8 +48,25 @@ and can be computed for the largest class instances in `O(N + M + C)` time.
 | `mandatory_length_per_vehicle` | Mandatory service length `/ C` | A routing-independent workload proxy. |
 | `mean_mandatory_fleet_coverage` | For every mandatory street, fraction of capable vehicles; then mean | How interchangeable the fleet is across mandatory work. |
 
+## Time pressure
+
+`round_trip(s)` is the fastest depot -> traverse `s` -> depot time, computed
+with Dijkstra from and to the depot (two-way streets use their better
+orientation). These are the only features that are not a single linear pass;
+they cost `O((N + M) log N)`.
+
+| Feature | Definition | Interpretation |
+|---|---|---|
+| `mandatory_time_pressure` | `sum(travel_time of M) / (C * T)` | Share of the whole fleet time budget needed just to drive the mandatory streets once. |
+| `service_time_pressure` | `sum(travel_time of M and O) / (C * T)` | Same for all serviceable streets; values above one mean not everything can be cleaned. |
+| `mean_mandatory_round_trip_ratio` | `mean(round_trip(s) / T for M)` | How far compulsory work lies from the depot relative to one route. |
+| `max_mandatory_round_trip_ratio` | `max(round_trip(s) / T for M)` | The tightest mandatory street; validation guarantees it is at most one. |
+
 ## Interpretation rules
 
+- Validation rejects an instance whose mandatory street cannot be reached,
+  cleaned and left within `T` (`mandatory_time_infeasible`). This is a
+  necessary feasibility condition, not a proof that all mandatory work fits.
 - Coefficients of variation use population standard deviation because the
   instance contains the complete street population, not a sample.
 - A ratio or coefficient with a zero denominator is reported as `0.0`. This

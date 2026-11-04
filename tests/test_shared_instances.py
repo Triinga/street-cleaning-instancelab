@@ -6,7 +6,12 @@ import unittest
 
 from instancelab.adapters import discover_shared_instances, scan_shared_instances
 from instancelab.adapters import scan_shared_algorithm_results
-from instancelab.analysis import build_feature_table, preprocess_for_pca
+from instancelab.analysis import (
+    DEFAULT_PCA_FEATURES,
+    FeatureTable,
+    build_feature_table,
+    preprocess_for_pca,
+)
 from instancelab.reporting import build_reproducibility_report
 from instancelab.performance import analyze_algorithm_performance
 from instancelab.clipp import read_instance
@@ -87,8 +92,8 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         prepared = preprocess_for_pca(table)
 
         self.assertEqual(len(table.values), len(paths))
-        self.assertEqual(len(table.feature_names), 22)
-        self.assertEqual(len(prepared.feature_names), 9)
+        self.assertEqual(len(table.feature_names), len(FEATURE_NAMES))
+        self.assertEqual(len(prepared.feature_names), len(DEFAULT_PCA_FEATURES))
         for column in range(len(prepared.feature_names)):
             values = [row[column] for row in prepared.standardized_values]
             self.assertTrue(isclose(sum(values) / len(values), 0.0, abs_tol=1e-12))
@@ -113,32 +118,54 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         self.assertLessEqual(report.mean_subspace_similarity, 1.0)
 
         result_scan = scan_shared_algorithm_results(self.root, scan.loaded)
+        # Expectations are derived from the files present in this checkout, so
+        # newly published result folders do not break the test.
+        output_root = self.root / "data" / "output"
+        expected_discovered = tuple(sorted(
+            directory.name
+            for directory in output_root.iterdir()
+            if directory.is_dir() and any(directory.glob("*_solution.txt"))
+        )) if output_root.is_dir() else ()
+        self.assertEqual(result_scan.discovered_algorithms, expected_discovered)
+        failed_algorithms = {failure.algorithm for failure in result_scan.failures}
         self.assertEqual(
-            result_scan.discovered_algorithms,
-            ("dp_simple", "dp_simple_8h", "greedy"),
+            set(result_scan.complete_algorithms),
+            set(expected_discovered) - failed_algorithms,
         )
-        self.assertEqual(result_scan.complete_algorithms, ("dp_simple", "greedy"))
-        self.assertEqual(len(result_scan.failures), 6)
         self.assertEqual(
-            {failure.algorithm for failure in result_scan.failures},
-            {"dp_simple_8h"},
+            len(result_scan.results),
+            len(result_scan.complete_algorithms) * len(result_scan.benchmarked_instances),
         )
-        self.assertEqual(len(result_scan.results), 2 * len(paths))
+        self.assertEqual(
+            len(result_scan.benchmarked_instances) + len(result_scan.unbenchmarked_instances),
+            len(paths),
+        )
+        if len(result_scan.complete_algorithms) < 2:
+            self.skipTest("Fewer than two complete published result sets")
+        benchmarked_rows = [
+            index for index, source in enumerate(sources)
+            if source.name in set(result_scan.benchmarked_instances)
+        ]
+        benchmarked_table = FeatureTable(
+            tuple(table.sources[i] for i in benchmarked_rows),
+            table.feature_names,
+            tuple(table.values[i] for i in benchmarked_rows),
+        )
         performance = analyze_algorithm_performance(
-            table,
-            tuple(source.name for source in sources),
+            benchmarked_table,
+            tuple(sources[i].name for i in benchmarked_rows),
             result_scan.results,
         )
-        summaries = {
-            summary.algorithm: summary for summary in performance.summaries
-        }
-        self.assertEqual(summaries["dp_simple"].best_count, len(paths))
-        self.assertEqual(summaries["greedy"].best_count, 0)
-        self.assertTrue(isclose(
-            summaries["dp_simple"].mean_score,
-            0.8952615288928415,
-            abs_tol=1e-12,
-        ))
+        self.assertEqual(performance.algorithms, result_scan.complete_algorithms)
+        self.assertGreaterEqual(
+            sum(summary.best_count for summary in performance.summaries),
+            len(benchmarked_rows),
+        )
+        for summary in performance.summaries:
+            self.assertGreaterEqual(summary.minimum_score, 0.0)
+            self.assertLessEqual(summary.maximum_score, 1.0)
+            self.assertLessEqual(summary.minimum_score, summary.mean_score)
+            self.assertLessEqual(summary.mean_score, summary.maximum_score)
 
         export = build_reproducibility_report(
             [source.name for source in sources],
@@ -151,7 +178,10 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         serialized = json.dumps(export)
         self.assertEqual(export["scope"]["reference_instance_count"], len(paths))
         self.assertNotIn(str(self.root), serialized)
-        self.assertEqual(export["performance"]["algorithms"], ["dp_simple", "greedy"])
+        self.assertEqual(
+            export["performance"]["algorithms"],
+            list(result_scan.complete_algorithms),
+        )
 
 
 if __name__ == "__main__":

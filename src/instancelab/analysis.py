@@ -21,7 +21,7 @@ class AnalysisFeature:
     rationale: str
 
 
-# Nine complementary characteristics are retained from the full 22-feature
+# Nine complementary characteristics are retained from the full 26-feature
 # catalog. Highly correlated alternatives remain available for reporting but
 # are intentionally not all sent to PCA with only 15 current observations.
 DEFAULT_PCA_FEATURES = (
@@ -71,6 +71,36 @@ DEFAULT_PCA_FEATURES = (
         "Average interchangeability of vehicles over mandatory work.",
     ),
 )
+
+# The time-pressure characteristics are deliberately kept out of the PCA: on
+# the reference set mandatory_time_pressure correlates at r = 0.95 with
+# mandatory_service_fraction and mean_mandatory_round_trip_ratio at r = 0.87
+# with mean_mandatory_fleet_coverage, so adding them would double-weight
+# information the map already contains. They describe something algorithms
+# react to, so they are included when relating characteristics to performance.
+TIME_PRESSURE_FEATURES = (
+    AnalysisFeature(
+        "mandatory_time_pressure",
+        "identity",
+        "Compulsory traversal work relative to the total fleet time budget.",
+    ),
+    AnalysisFeature(
+        "service_time_pressure",
+        "identity",
+        "Traversal work of all serviceable streets relative to the fleet budget.",
+    ),
+    AnalysisFeature(
+        "mean_mandatory_round_trip_ratio",
+        "identity",
+        "How far compulsory work lies from the depot relative to T.",
+    ),
+    AnalysisFeature(
+        "max_mandatory_round_trip_ratio",
+        "identity",
+        "The tightest single mandatory street relative to T.",
+    ),
+)
+PERFORMANCE_FEATURES = DEFAULT_PCA_FEATURES + TIME_PRESSURE_FEATURES
 
 
 @dataclass(frozen=True, slots=True)

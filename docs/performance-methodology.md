@@ -31,6 +31,31 @@ Coverage is cleaned eligible length divided by total eligible length. Efficiency
 penalizes cleaning-capacity waste using the same normalization as the shared
 scorer. Scores, coverage and efficiency are bounded between zero and one.
 
+## Execution time
+
+Published solution files contain no timings, and InstanceLab never executes an
+algorithm to produce new results. Scores always come from the published files.
+To report execution time, `python -m instancelab.timing` re-runs exactly the
+published (instance, algorithm) pairs:
+
+- a published folder is timeable when its name matches a key of the shared
+  `main.py` `ALGORITHMS` table with `-` replaced by `_` (the rule `main.py`
+  uses when writing results). `dp_simple_8h` has no such key and is reported
+  as not timeable; unpublished algorithms are never run;
+- each pair runs in its own subprocess with a timeout; only the algorithm call
+  is timed with `time.perf_counter`;
+- the re-run solution is written to `results/timing/solutions/` (ignored by
+  git), validated and re-scored, and compared with the published score;
+- a time is attached to a published score only when the re-run reproduces that
+  score. A differing score means the published solution came from an earlier
+  version of the algorithm code, so its time would belong to another solution.
+  Such pairs are listed separately in the dashboard.
+
+`results/timing/results.csv` and `metadata.json` (shared-repository revision,
+machine, Python version, timeout, worker count) are committed so the dashboard
+shows times without re-running. Times are from one run per pair on one machine
+and are intended for relative comparison and feature-time association.
+
 ## Analysis shown
 
 - per-instance algorithm scores and winner;
@@ -49,8 +74,10 @@ map rather than silently converting it into a supervised projection.
 - There are only 15 instances and two complete algorithm result sets.
 - `dp_simple` has a higher stored score on every current instance. There is no
   contrasting winner region for statistically meaningful algorithm footprints.
-- Committed solution files do not contain comparable execution times. Runtime
-  relationships are not displayed or reconstructed.
+- Execution times cover only pairs whose re-run reproduced the published score
+  and come from a single run per pair.
+- Only the instances published in the shared repository are analysed; no
+  instances are generated or added by InstanceLab.
 - Pearson correlations are descriptive and do not establish causation or
   out-of-sample predictive accuracy.
 - The synthetic and real instance groups differ structurally, while all current

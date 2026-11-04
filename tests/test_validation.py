@@ -62,6 +62,17 @@ class ValidationTests(unittest.TestCase):
         invalid = parse_instance(text)
         self.assertIn("mandatory_unreachable", self.codes(invalid))
 
+    def test_reports_mandatory_street_that_does_not_fit_in_time_limit(self):
+        # Round trip 0 -> 1 -> 0 takes 30 + 30 = 60 seconds, above T = 50.
+        text = "2 1 50 1 0 1.0\n0 1 2 30 100 M 10\nS\n"
+        codes = self.codes(parse_instance(text))
+        self.assertIn("mandatory_time_infeasible", codes)
+        self.assertNotIn("mandatory_unreachable", codes)
+
+    def test_accepts_mandatory_street_exactly_at_time_limit(self):
+        text = "2 1 60 1 0 1.0\n0 1 2 30 100 M 10\nS\n"
+        self.assertEqual(self.codes(parse_instance(text)), set())
+
 
 if __name__ == "__main__":
     unittest.main()

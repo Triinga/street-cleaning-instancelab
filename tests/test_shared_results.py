@@ -118,5 +118,59 @@ class SharedResultAdapterTests(unittest.TestCase):
         )
 
 
+class NewInstanceFlowTests(unittest.TestCase):
+    def test_new_instance_without_results_does_not_block_comparison(self):
+        instance = parse_instance(REPOSITORY_LAYOUT, source="instance_A.txt")
+        with TemporaryDirectory(dir=Path.cwd()) as folder:
+            root = Path(folder)
+            sources = tuple(
+                InstanceSource(name, "synthetic", root / f"{name}.txt")
+                for name in ("instance_A", "instance_B")
+            )
+            for algorithm in ("greedy", "dp_simple"):
+                directory = root / "data/output" / algorithm
+                directory.mkdir(parents=True)
+                (directory / "instance_A_solution.txt").write_text(
+                    VALID_SOLUTION, encoding="utf-8"
+                )
+            scan = scan_shared_algorithm_results(
+                root, tuple((source, instance) for source in sources)
+            )
+
+        self.assertEqual(scan.complete_algorithms, ("dp_simple", "greedy"))
+        self.assertEqual(scan.benchmarked_instances, ("instance_A",))
+        self.assertEqual(scan.unbenchmarked_instances, ("instance_B",))
+        self.assertEqual(scan.failures, ())
+
+    def test_algorithm_missing_a_benchmarked_instance_stays_excluded(self):
+        instance = parse_instance(REPOSITORY_LAYOUT, source="instance_A.txt")
+        with TemporaryDirectory(dir=Path.cwd()) as folder:
+            root = Path(folder)
+            sources = tuple(
+                InstanceSource(name, "synthetic", root / f"{name}.txt")
+                for name in ("instance_A", "instance_B")
+            )
+            for algorithm, names in (
+                ("greedy", ("instance_A", "instance_B")),
+                ("recursive", ("instance_A",)),
+            ):
+                directory = root / "data/output" / algorithm
+                directory.mkdir(parents=True)
+                for name in names:
+                    (directory / f"{name}_solution.txt").write_text(
+                        VALID_SOLUTION, encoding="utf-8"
+                    )
+            scan = scan_shared_algorithm_results(
+                root, tuple((source, instance) for source in sources)
+            )
+
+        self.assertEqual(scan.complete_algorithms, ("greedy",))
+        self.assertEqual(scan.unbenchmarked_instances, ())
+        self.assertEqual(
+            [(f.instance_name, f.algorithm) for f in scan.failures],
+            [("instance_B", "recursive")],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

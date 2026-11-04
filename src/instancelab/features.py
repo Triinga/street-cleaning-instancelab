@@ -5,6 +5,7 @@ from math import sqrt
 from typing import Iterable
 
 from .model import Instance
+from .routing import depot_distances
 from .validation import VEHICLE_CAPACITIES, validate_instance
 
 
@@ -130,6 +131,30 @@ FEATURE_DEFINITIONS = (
         "Mean fraction of vehicles capable of serving each mandatory street.",
         "mean(count(capacity >= requirement) / C for mandatory streets)",
     ),
+    FeatureDefinition(
+        "mandatory_time_pressure",
+        "time",
+        "Pure mandatory traversal time relative to the total fleet time budget.",
+        "sum(travel_time for category=M) / (C * T)",
+    ),
+    FeatureDefinition(
+        "service_time_pressure",
+        "time",
+        "Pure traversal time of all serviceable streets relative to the fleet budget.",
+        "sum(travel_time for category in {M, O}) / (C * T)",
+    ),
+    FeatureDefinition(
+        "mean_mandatory_round_trip_ratio",
+        "time",
+        "Mean fastest depot-street-depot time of mandatory streets, relative to T.",
+        "mean(round_trip(s) / T for category=M)",
+    ),
+    FeatureDefinition(
+        "max_mandatory_round_trip_ratio",
+        "time",
+        "Tightest single mandatory street: its fastest depot round trip relative to T.",
+        "max(round_trip(s) / T for category=M)",
+    ),
 )
 
 FEATURE_NAMES = tuple(definition.name for definition in FEATURE_DEFINITIONS)
@@ -187,13 +212,19 @@ def _ratio(numerator: float, denominator: float) -> float:
 
 
 def extract_features(instance: Instance) -> InstanceFeatures:
-    """Extract a feature vector in O(N + M + C) time and O(N) memory.
+    """Extract a feature vector in O((N + M) log N + C) time and O(N + M) memory.
+
+    The logarithmic factor comes only from the two depot shortest-path searches
+    used by the round-trip time features; all other features are one pass.
 
     Validation is deliberately required here: numerical output from an invalid
     graph could look plausible and contaminate later comparison or PCA results.
     """
 
-    issues = validate_instance(instance)
+    distances = None
+    if instance.num_junctions > 0 and 0 <= instance.depot < instance.num_junctions:
+        distances = depot_distances(instance)
+    issues = validate_instance(instance, distances=distances)
     if issues:
         codes = ", ".join(issue.code for issue in issues)
         raise FeatureExtractionError(
@@ -214,6 +245,10 @@ def extract_features(instance: Instance) -> InstanceFeatures:
     bidirectional_count = 0
     directed_arc_count = 0
     mandatory_requirement_counts = {10: 0, 20: 0, 30: 0}
+    mandatory_travel_time = 0
+    service_travel_time = 0
+    round_trip_sum = 0.0
+    round_trip_max = 0.0
 
     for street in instance.streets:
         travel_time.add(street.travel_time)
@@ -229,6 +264,7 @@ def extract_features(instance: Instance) -> InstanceFeatures:
             continue
 
         service_count += 1
+        service_travel_time += street.travel_time
         total_service_length += street.length
         service_length.add(street.length)
         service_requirement.add(street.requirement)
@@ -238,6 +274,10 @@ def extract_features(instance: Instance) -> InstanceFeatures:
             mandatory_count += 1
             mandatory_length += street.length
             mandatory_requirement_counts[street.requirement] += 1
+            mandatory_travel_time += street.travel_time
+            round_trip = distances.round_trip_time(street)
+            round_trip_sum += round_trip
+            round_trip_max = max(round_trip_max, round_trip)
 
     out_degree_moments = _Moments()
     for degree in out_degree:
@@ -257,6 +297,7 @@ def extract_features(instance: Instance) -> InstanceFeatures:
         for requirement, count in mandatory_requirement_counts.items()
     )
 
+    fleet_budget = instance.num_vehicles * instance.time_limit
     values = (
         float(instance.num_junctions),
         float(instance.num_streets),
@@ -280,6 +321,10 @@ def extract_features(instance: Instance) -> InstanceFeatures:
         large_vehicle_fraction,
         _ratio(mandatory_length, instance.num_vehicles),
         _ratio(coverage_sum, mandatory_count),
+        _ratio(mandatory_travel_time, fleet_budget),
+        _ratio(service_travel_time, fleet_budget),
+        _ratio(round_trip_sum, mandatory_count * instance.time_limit),
+        _ratio(round_trip_max, instance.time_limit),
     )
     return InstanceFeatures(source=instance.source, values=values)
 

@@ -1,9 +1,10 @@
 """Structural and semantic validation for canonical instances."""
 
 from dataclasses import dataclass
-from math import isfinite
+from math import isfinite, isinf
 
 from .model import Instance
+from .routing import DepotDistances, depot_distances
 
 
 VALID_DIRECTIONS = {1, 2}
@@ -18,65 +19,57 @@ class ValidationIssue:
     message: str
 
 
-def _reachable(start: int, adjacency: list[list[int]]) -> bytearray:
-    seen = bytearray(len(adjacency))
-    seen[start] = 1
-    stack = [start]
-    while stack:
-        node = stack.pop()
-        for neighbor in adjacency[node]:
-            if not seen[neighbor]:
-                seen[neighbor] = 1
-                stack.append(neighbor)
-    return seen
+def _mandatory_route_issues(
+    instance: Instance,
+    distances: DepotDistances | None,
+) -> list[ValidationIssue]:
+    """Check that every mandatory street fits in one closed depot route.
 
-
-def _mandatory_reachability_issues(instance: Instance) -> list[ValidationIssue]:
-    """Check depot-to-street-to-depot reachability in O(N + M) time."""
+    A mandatory street is feasible only when some vehicle can drive from the
+    depot, traverse it and return within ``T``. This necessary condition runs
+    in O((N + M) log N) time and subsumes plain depot reachability.
+    """
 
     n = instance.num_junctions
     if n <= 0 or not 0 <= instance.depot < n:
         return []
 
-    forward: list[list[int]] = [[] for _ in range(n)]
-    reverse: list[list[int]] = [[] for _ in range(n)]
-    mandatory = []
+    if distances is None:
+        distances = depot_distances(instance)
+    issues = []
     for street in instance.streets:
+        if street.category != "M":
+            continue
         if not (0 <= street.start < n and 0 <= street.end < n):
             continue
-        if street.direction not in VALID_DIRECTIONS:
+        if street.direction not in VALID_DIRECTIONS or street.travel_time <= 0:
             continue
-        forward[street.start].append(street.end)
-        reverse[street.end].append(street.start)
-        if street.direction == 2:
-            forward[street.end].append(street.start)
-            reverse[street.start].append(street.end)
-        if street.category == "M":
-            mandatory.append(street)
-
-    from_depot = _reachable(instance.depot, forward)
-    to_depot = _reachable(instance.depot, reverse)
-    issues = []
-    for street in mandatory:
-        forward_orientation = from_depot[street.start] and to_depot[street.end]
-        reverse_orientation = (
-            street.direction == 2
-            and from_depot[street.end]
-            and to_depot[street.start]
-        )
-        if not (forward_orientation or reverse_orientation):
+        round_trip = distances.round_trip_time(street)
+        if isinf(round_trip):
             issues.append(ValidationIssue(
                 "mandatory_unreachable",
                 f"Street {street.id}: mandatory street cannot be reached from and returned to depot",
             ))
+        elif round_trip > instance.time_limit:
+            issues.append(ValidationIssue(
+                "mandatory_time_infeasible",
+                f"Street {street.id}: fastest depot round trip takes {round_trip:g} "
+                f"seconds, above T = {instance.time_limit}",
+            ))
     return issues
 
 
-def validate_instance(instance: Instance) -> tuple[ValidationIssue, ...]:
+def validate_instance(
+    instance: Instance,
+    *,
+    distances: DepotDistances | None = None,
+) -> tuple[ValidationIssue, ...]:
     """Return deterministic structural and semantic errors for an instance.
 
-    The graph reachability check uses linear memory and time so it remains safe
-    for the largest class instances. An empty tuple means the instance is valid.
+    The mandatory-route check uses Dijkstra from and to the depot, so it
+    remains safe for the largest class instances. Callers that already computed
+    ``depot_distances(instance)`` may pass it to avoid repeating the search.
+    An empty tuple means the instance is valid.
     """
 
     issues: list[ValidationIssue] = []
@@ -193,5 +186,5 @@ def validate_instance(instance: Instance) -> tuple[ValidationIssue, ...]:
                     f"{prefix}: no vehicle can satisfy requirement {street.requirement}",
                 ))
 
-    issues.extend(_mandatory_reachability_issues(instance))
+    issues.extend(_mandatory_route_issues(instance, distances))
     return tuple(issues)

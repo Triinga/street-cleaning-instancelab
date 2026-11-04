@@ -3,7 +3,7 @@
 ## What this stage produces
 
 Each validated CLIPP instance becomes one row in a numerical feature table. The
-full table retains all 22 documented characteristics for reporting and future
+full table retains all 26 documented characteristics for reporting and future
 experiments. PCA uses a smaller, explicitly documented subset because the
 current class dataset contains only 15 observations.
 
@@ -51,7 +51,13 @@ one solely because of their units.
 ## Scientific limits
 
 - The current 15-instance sample is small; the projection is exploratory.
-- The full 22-feature catalog must not be placed into PCA without redundancy
+- The four time-pressure characteristics are not PCA inputs. On the reference
+  set `mandatory_time_pressure` correlates at r = 0.95 with
+  `mandatory_service_fraction` and `mean_mandatory_round_trip_ratio` at
+  r = 0.87 with `mean_mandatory_fleet_coverage`; adding them would count the
+  same information twice. They are reported in the feature tables and are
+  related to algorithm score and execution time.
+- The full 26-feature catalog must not be placed into PCA without redundancy
   review.
 - Constant columns are rejected rather than silently included.
 - This is unsupervised feature-space PCA. It is not supervised PILOT, an
