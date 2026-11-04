@@ -153,6 +153,10 @@ def build_reproducibility_report(
                 "minimum_score": summary.minimum_score,
                 "maximum_score": summary.maximum_score,
                 "best_count": summary.best_count,
+                "timed_count": summary.timed_count,
+                "mean_seconds": summary.mean_seconds,
+                "median_seconds": summary.median_seconds,
+                "maximum_seconds": summary.maximum_seconds,
             }
             for summary in performance.summaries
         ],
@@ -164,10 +168,24 @@ def build_reproducibility_report(
             }
             for row in performance.correlations
         ],
-        "execution_times_available": False,
+        "execution_seconds": list(performance.time_rows()),
+        "feature_time_correlations": [
+            {
+                "feature": row.feature,
+                "algorithm": row.algorithm,
+                "pearson_r_log10_seconds": row.pearson_r,
+                "timed_instances": row.timed_instances,
+            }
+            for row in performance.time_correlations
+        ],
+        "execution_times_available": performance.execution_times_available,
         "algorithm_footprints_inferred": False,
     }
     return report
+
+
+def _seconds_cell(value: float | None) -> str:
+    return "–" if value is None else f"{value:.3f}"
 
 
 def build_academic_summary(
@@ -248,8 +266,8 @@ def build_academic_summary(
             [
                 "Stored solutions were validated and re-scored before comparison.",
                 "",
-                "| Algorithm | Mean score | Minimum | Maximum | Best count |",
-                "|---|---:|---:|---:|---:|",
+                "| Algorithm | Mean score | Minimum | Maximum | Best count | Timed | Median time (s) |",
+                "|---|---:|---:|---:|---:|---:|---:|",
             ]
         )
         lines.extend(
@@ -258,7 +276,9 @@ def build_academic_summary(
             f"{summary.mean_score:.4f} | "
             f"{summary.minimum_score:.4f} | "
             f"{summary.maximum_score:.4f} | "
-            f"{summary.best_count} |"
+            f"{summary.best_count} | "
+            f"{summary.timed_count} | "
+            f"{_seconds_cell(summary.median_seconds)} |"
             for summary in performance.summaries
         )
         best_summary = max(
@@ -271,7 +291,13 @@ def build_academic_summary(
                 f"Highest mean score: **{_markdown_cell(best_summary.algorithm)}** "
                 f"({best_summary.mean_score:.4f}).",
                 "",
-                "Comparable execution times were not available in the stored results.",
+                (
+                    "Execution times were measured by re-running only published "
+                    "pairs; a time is reported only where the re-run reproduced "
+                    "the published score."
+                    if performance.execution_times_available
+                    else "Execution times were not available for the published results."
+                ),
                 "",
             ]
         )

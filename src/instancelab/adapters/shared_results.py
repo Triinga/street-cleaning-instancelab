@@ -26,6 +26,8 @@ class SharedResultScan:
     failures: tuple[AlgorithmResultFailure, ...]
     discovered_algorithms: tuple[str, ...]
     complete_algorithms: tuple[str, ...]
+    benchmarked_instances: tuple[str, ...] = ()
+    unbenchmarked_instances: tuple[str, ...] = ()
 
 
 def _solution_name(source: InstanceSource) -> str:
@@ -167,9 +169,14 @@ def scan_shared_algorithm_results(
 ) -> SharedResultScan:
     """Discover and read complete stored result sets without writing files.
 
-    A discovered algorithm enters ``results`` only when every loaded reference
-    instance has one valid solution. Partial sets are reported through
-    ``failures`` so they cannot silently bias a comparison.
+    An instance is *benchmarked* when at least one discovered algorithm has
+    published a solution file for it. A newly added instance without any
+    published solution is reported in ``unbenchmarked_instances`` and does not
+    block the comparison of the other instances.
+
+    A discovered algorithm enters ``results`` only when every benchmarked
+    instance has one valid solution. Partial or invalid sets are reported
+    through ``failures`` so they cannot silently bias a comparison.
     """
 
     repository = Path(root)
@@ -189,13 +196,23 @@ def scan_shared_algorithm_results(
     else:
         discovered_algorithms = tuple(sorted(set(algorithms)))
 
+    benchmarked = tuple(
+        (source, instance)
+        for source, instance in loaded_instances
+        if any(
+            (output_root / algorithm / _solution_name(source)).is_file()
+            for algorithm in discovered_algorithms
+        )
+    )
+    benchmarked_names = {source.name for source, _ in benchmarked}
+
     results = []
     failures = []
     complete_algorithms = []
     for algorithm in discovered_algorithms:
         algorithm_results = []
         algorithm_failures = []
-        for source, instance in loaded_instances:
+        for source, instance in benchmarked:
             path = output_root / algorithm / _solution_name(source)
             if not path.is_file():
                 algorithm_failures.append(
@@ -216,7 +233,11 @@ def scan_shared_algorithm_results(
                     AlgorithmResultFailure(source.name, algorithm, str(error))
                 )
         failures.extend(algorithm_failures)
-        if not algorithm_failures and len(algorithm_results) == len(loaded_instances):
+        if (
+            benchmarked
+            and not algorithm_failures
+            and len(algorithm_results) == len(benchmarked)
+        ):
             results.extend(algorithm_results)
             complete_algorithms.append(algorithm)
 
@@ -225,4 +246,6 @@ def scan_shared_algorithm_results(
         tuple(failures),
         discovered_algorithms,
         tuple(complete_algorithms),
+        tuple(source.name for source, _ in loaded_instances if source.name in benchmarked_names),
+        tuple(source.name for source, _ in loaded_instances if source.name not in benchmarked_names),
     )

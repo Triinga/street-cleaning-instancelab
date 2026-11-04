@@ -8,6 +8,7 @@ from .shared_repository import (
     discover_shared_instances,
     find_shared_repository_root,
     load_shared_instances,
+    scan_instance_sources,
     scan_shared_instances,
     shared_repository_fingerprint,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "discover_shared_instances",
     "find_shared_repository_root",
     "load_shared_instances",
+    "scan_instance_sources",
     "scan_shared_instances",
     "scan_shared_algorithm_results",
     "score_solution_file",

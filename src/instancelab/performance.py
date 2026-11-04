@@ -8,7 +8,7 @@ from typing import Iterable
 import numpy as np
 
 from .analysis import (
-    DEFAULT_PCA_FEATURES,
+    PERFORMANCE_FEATURES,
     AnalysisError,
     AnalysisFeature,
     FeatureTable,
@@ -45,6 +45,10 @@ class AlgorithmSummary:
     minimum_score: float
     maximum_score: float
     best_count: int
+    timed_count: int = 0
+    mean_seconds: float | None = None
+    median_seconds: float | None = None
+    maximum_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +56,16 @@ class FeatureScoreCorrelation:
     feature: str
     algorithm: str
     pearson_r: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureTimeCorrelation:
+    """Pearson r between a standardized feature and log10(seconds)."""
+
+    feature: str
+    algorithm: str
+    pearson_r: float | None
+    timed_instances: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +77,21 @@ class PerformanceAnalysis:
     scores: tuple[tuple[float, ...], ...]
     summaries: tuple[AlgorithmSummary, ...]
     correlations: tuple[FeatureScoreCorrelation, ...]
+    seconds: tuple[tuple[float | None, ...], ...] = ()
+    time_correlations: tuple[FeatureTimeCorrelation, ...] = ()
+
+    @property
+    def execution_times_available(self) -> bool:
+        return any(value is not None for row in self.seconds for value in row)
+
+    def time_rows(self) -> tuple[dict[str, str | float | None], ...]:
+        return tuple(
+            {
+                "instance": instance_name,
+                **dict(zip(self.algorithms, row, strict=True)),
+            }
+            for instance_name, row in zip(self.instance_names, self.seconds, strict=True)
+        )
 
     def score_rows(self) -> tuple[dict[str, str | float], ...]:
         return tuple(
@@ -82,9 +111,14 @@ def analyze_algorithm_performance(
     table: FeatureTable,
     instance_names: tuple[str, ...],
     results: Iterable[AlgorithmResult],
-    features: tuple[AnalysisFeature, ...] = DEFAULT_PCA_FEATURES,
+    features: tuple[AnalysisFeature, ...] = PERFORMANCE_FEATURES,
 ) -> PerformanceAnalysis:
     """Relate a complete algorithm-score matrix to standardized features.
+
+    By default the nine PCA inputs plus the four time-pressure
+    characteristics are related to performance. Execution times are optional
+    per result. Feature-time correlations use
+    log10(seconds) over the instances that have a time for that algorithm.
 
     This is descriptive analysis only. It does not fit a predictor or infer an
     algorithm footprint, which would require a larger and more diverse result
@@ -125,20 +159,33 @@ def analyze_algorithm_performance(
         tuple(result_map[(name, algorithm)].score for algorithm in algorithms)
         for name in instance_names
     )
+    seconds = tuple(
+        tuple(
+            result_map[(name, algorithm)].execution_time_seconds
+            for algorithm in algorithms
+        )
+        for name in instance_names
+    )
     score_matrix = np.asarray(scores, dtype=float)
     best = np.max(score_matrix, axis=1)
-    summaries = tuple(
-        AlgorithmSummary(
-            algorithm=algorithm,
-            mean_score=float(mean(score_matrix[:, index])),
-            minimum_score=float(np.min(score_matrix[:, index])),
-            maximum_score=float(np.max(score_matrix[:, index])),
-            best_count=int(
-                np.count_nonzero(np.isclose(score_matrix[:, index], best, atol=1e-12))
-            ),
+    summaries = []
+    for index, algorithm in enumerate(algorithms):
+        timed = [row[index] for row in seconds if row[index] is not None]
+        summaries.append(
+            AlgorithmSummary(
+                algorithm=algorithm,
+                mean_score=float(mean(score_matrix[:, index])),
+                minimum_score=float(np.min(score_matrix[:, index])),
+                maximum_score=float(np.max(score_matrix[:, index])),
+                best_count=int(
+                    np.count_nonzero(np.isclose(score_matrix[:, index], best, atol=1e-12))
+                ),
+                timed_count=len(timed),
+                mean_seconds=float(mean(timed)) if timed else None,
+                median_seconds=float(np.median(timed)) if timed else None,
+                maximum_seconds=float(max(timed)) if timed else None,
+            )
         )
-        for index, algorithm in enumerate(algorithms)
-    )
 
     prepared = preprocess_for_pca(table, features)
     feature_matrix = np.asarray(prepared.standardized_values, dtype=float)
@@ -156,10 +203,30 @@ def analyze_algorithm_performance(
                 FeatureScoreCorrelation(feature_name, algorithm, coefficient)
             )
 
+    time_correlations = []
+    for algorithm_index, algorithm in enumerate(algorithms):
+        rows = [
+            index
+            for index, row in enumerate(seconds)
+            if row[algorithm_index] is not None and row[algorithm_index] > 0.0
+        ]
+        log_seconds = np.log10([seconds[index][algorithm_index] for index in rows])
+        for feature_index, feature_name in enumerate(prepared.feature_names):
+            coefficient = None
+            if len(rows) >= 3:
+                column = feature_matrix[rows, feature_index]
+                if float(np.std(column)) > 0.0 and float(np.std(log_seconds)) > 0.0:
+                    coefficient = float(np.corrcoef(column, log_seconds)[0, 1])
+            time_correlations.append(
+                FeatureTimeCorrelation(feature_name, algorithm, coefficient, len(rows))
+            )
+
     return PerformanceAnalysis(
         instance_names=instance_names,
         algorithms=algorithms,
         scores=scores,
-        summaries=summaries,
+        summaries=tuple(summaries),
         correlations=tuple(correlations),
+        seconds=seconds,
+        time_correlations=tuple(time_correlations),
     )

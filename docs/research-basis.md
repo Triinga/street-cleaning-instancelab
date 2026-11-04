@@ -45,17 +45,19 @@ InstanceLab has a complete committed score matrix for `greedy` and `dp_simple`
 over the 15 current reference instances. It uses that matrix only for
 descriptive comparison and feature-score correlations. `dp_simple` has the best
 stored score on every instance, so there is no contrasting winner region from
-which a defensible algorithm footprint can be inferred. Comparable execution
-times are also unavailable.
+which a defensible algorithm footprint can be inferred. Execution times are
+measured only for published pairs whose re-run reproduces the published score
+(see `docs/performance-methodology.md`).
 
 The **exploratory unsupervised feature-space PCA** remains fitted from instance
 characteristics only. It is not supervised PILOT, an algorithm footprint or a
-performance predictor. Those stages should be added only after collecting more
-diverse outcomes and repeated, comparable benchmark timing data.
+performance predictor. Those stages should be added only after published
+results exist for more diverse instances and for more algorithms.
 
 ## Current scientific limitation
 
-The reference collection contains only 15 instances. Correlation and
+The reference collection contains only the 15 instances published in the
+shared repository; InstanceLab deliberately adds no instances of its own. Correlation and
 leave-one-out diagnostics help reveal sensitivity, but they do not create more
 statistical evidence. Conclusions are limited to the current reference set and
 must be revisited as new class instances are added.

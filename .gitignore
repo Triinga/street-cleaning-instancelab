@@ -218,3 +218,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# InstanceLab timing re-runs (regenerable, large)
+results/timing/solutions/

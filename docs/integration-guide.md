@@ -60,11 +60,17 @@ directory, InstanceLab can detect the nearest parent containing `data/input`.
 - An algorithm enters the comparison only when it has one valid solution for
   every current reference instance. Incomplete or invalid result sets are named
   and excluded instead of biasing the comparison.
-- Adding a new reference instance may temporarily make existing algorithm sets
-  incomplete. Feature extraction and PCA still run; algorithm comparison uses
-  only complete result sets.
-- Comparable execution times are not inferred from solution files. Runtime
-  analysis remains unavailable until repeated timing data are stored explicitly.
+- A newly added instance without any published solution is listed as "no
+  published results yet": it enters validation, features and PCA immediately,
+  and the score comparison continues on the instances that have results. An
+  algorithm that covers only some of the instances with results stays excluded.
+- When a published solution changes, its old execution time is no longer shown;
+  `python -m instancelab.timing --resume` re-times exactly the changed pairs.
+- Execution times are not inferred from solution files. `python -m
+  instancelab.timing` re-runs only published pairs from a read-only checkout,
+  writes into InstanceLab's own `results/timing/`, and reports a time only
+  when the re-run reproduces the published score. When a published solution
+  is regenerated with newer code, re-run the timing command.
 
 ## Dependency boundary in the shared repository
 
