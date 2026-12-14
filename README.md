@@ -7,6 +7,14 @@ instance comparison, an exploratory 2D PCA feature-space projection, scientific
 sensitivity diagnostics, optional descriptive algorithm-score analysis and
 reproducible exports through a Streamlit and Plotly dashboard.
 
+It reads **every instance set** of the shared class repository (synthetic,
+real, realistic, hardened and hardened synthetic) and **every published run of
+every algorithm**, including timeouts and failures, with the evidence behind
+each number: a solution file that InstanceLab re-scored itself, or a row of a
+class run log. Disagreements between the two are reported, not hidden. See
+[`docs/run-outcomes.md`](docs/run-outcomes.md) and the
+[roadmap](docs/roadmap.md).
+
 The implementation deliberately distinguishes this feature-space foundation
 from full supervised Instance Space Analysis. It does not claim algorithm
 footprints or performance prediction from the current small result set.
@@ -36,6 +44,12 @@ $env:CLIPP_SHARED_REPO = "C:\path\to\street-cleaning-optimization"
 streamlit run app.py
 ```
 
+The sidebar selects the instance sets used for the PCA and comparisons, and
+the near-best tolerance used by the run-outcome measures. The first load of the
+class data takes about a minute; validation, features and scores are then
+cached by file content in `.instancelab-cache/` (override with
+`INSTANCELAB_CACHE`), and a reload takes under a second.
+
 Use the sidebar Reload button after changing recognized instance or solution
 files. The shared repository is treated as an input source; InstanceLab does not
 write analysis data there.
@@ -51,6 +65,15 @@ and modification time. On the next Streamlit rerun, additions and edits refresh
 the fitted reference analysis. Invalid files are named and excluded with their
 validation reason instead of silently entering the PCA or stopping all valid
 instances from being inspected.
+
+The instance-space tab colours points by instance set, by near-best share or by
+the number of valid runs, and draws the path of each road network through its
+variants (real → realistic → hardened). The **Run outcomes** tab shows one cell
+per instance and algorithm, coloured by score relative to the best score on
+that instance, with timeouts, failures, invalid solutions and unpublished pairs
+marked; outcomes can be downloaded with their provenance. The **Data
+provenance** tab lists the instance sets, instances that failed validation,
+unrecognized files, every run log and every evidence conflict.
 
 The scientific-validation tab reports selected-feature correlations,
 standardized instance extremeness and leave-one-out PCA subspace stability.
