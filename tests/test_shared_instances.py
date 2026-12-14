@@ -4,8 +4,16 @@ from math import isclose
 from pathlib import Path
 import unittest
 
-from instancelab.adapters import discover_shared_instances, scan_shared_instances
-from instancelab.adapters import scan_shared_algorithm_results
+from instancelab.adapters import (
+    INSTANCE_SETS,
+    REFERENCE_SET_IDS,
+    discover_shared_instances,
+    load_class_dataset,
+    scan_shared_algorithm_results,
+    scan_shared_instances,
+)
+from instancelab.adapters.instance_sets import excluded_algorithm_reason
+from instancelab.outcomes import VALID, analyze_outcomes
 from instancelab.analysis import (
     DEFAULT_PCA_FEATURES,
     FeatureTable,
@@ -31,21 +39,56 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         if not (cls.root / "data" / "input").is_dir():
             raise unittest.SkipTest(f"Shared instance directory not found under {cls.root}")
 
-    def test_all_committed_class_instances_parse_and_validate(self):
+    def test_every_committed_class_instance_is_loaded_or_explained(self):
         sources = discover_shared_instances(self.root)
         scan = scan_shared_instances(self.root)
 
-        self.assertEqual(scan.failures, ())
-        self.assertEqual(len(scan.loaded), len(sources))
+        # A published instance may fail validation (the class data changes);
+        # it must then be reported with a reason instead of being dropped.
+        self.assertEqual(len(scan.loaded) + len(scan.failures), len(sources))
+        for failure in scan.failures:
+            self.assertTrue(failure.reason, failure.source.name)
 
-        for source in sources:
-            path = source.path
-            with self.subTest(instance=str(path.relative_to(self.root))):
-                instance = read_instance(path)
+        for source, instance in scan.loaded:
+            with self.subTest(instance=str(source.path.relative_to(self.root))):
                 self.assertEqual(validate_instance(instance), ())
                 features = extract_features(instance)
                 self.assertEqual(tuple(features.as_dict()), FEATURE_NAMES)
                 self.assertEqual(features["num_streets"], float(instance.num_streets))
+
+    def test_class_dataset_covers_every_set_and_published_run(self):
+        dataset = load_class_dataset(self.root)
+        discovered = discover_shared_instances(self.root)
+
+        self.assertEqual(
+            len(dataset.sources) + len(dataset.failures), len(discovered)
+        )
+        present_sets = {source.group for source in discovered}
+        for definition in INSTANCE_SETS:
+            if (self.root / "data/input" / definition.input_pattern.split("/")[0]).is_dir():
+                self.assertIn(definition.id, present_sets)
+
+        loaded = {source.name for source in dataset.sources}
+        outcomes = dataset.runs.outcomes
+        self.assertTrue(outcomes)
+        self.assertTrue({outcome.instance for outcome in outcomes} <= loaded)
+        self.assertGreaterEqual(len({outcome.algorithm for outcome in outcomes}), 2)
+        for conflict in dataset.runs.conflicts:
+            self.assertIn(conflict.instance, loaded)
+            self.assertTrue(conflict.detail)
+        self.assertTrue(any(log.used for log in dataset.runs.logs))
+
+        analysis = analyze_outcomes(
+            [source.name for source in dataset.sources],
+            outcomes,
+            upper_bounds=dataset.runs.upper_bounds,
+        )
+        for summary in analysis.instance_summaries:
+            if summary.valid:
+                self.assertGreaterEqual(summary.near_best_count, 1)
+            if summary.best_rel_bound is not None:
+                self.assertLessEqual(summary.best_rel_bound, 1.0 + 1e-4)
+        self.assertTrue(any(cell.status == VALID for row in analysis.cells for cell in row))
 
     def test_known_repository_dimensions(self):
         instance_a = read_instance(
@@ -73,7 +116,7 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
 
     def test_features_are_extracted_for_small_and_largest_instances(self):
         for path in (
-            self.root / "data/input/syntetic_generated/instance_A.txt",
+            self.root / "data/input/syntetic_generated/instance_B.txt",
             self.root / "data/input/real_instances/Sydney/instance.txt",
         ):
             with self.subTest(instance=str(path.relative_to(self.root))):
@@ -84,11 +127,11 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
                 self.assertGreater(features["directed_arc_to_junction_ratio"], 0.0)
 
     def test_real_analysis_matrix_is_standardized(self):
-        sources = discover_shared_instances(self.root)
+        scan = scan_shared_instances(self.root, REFERENCE_SET_IDS)
+        sources = tuple(source for source, _ in scan.loaded)
         paths = [source.path for source in sources]
-        scan = scan_shared_instances(self.root)
 
-        table = build_feature_table(read_instance(path) for path in paths)
+        table = build_feature_table(instance for _, instance in scan.loaded)
         prepared = preprocess_for_pca(table)
 
         self.assertEqual(len(table.values), len(paths))
@@ -124,7 +167,9 @@ class SharedRepositoryIntegrationTests(unittest.TestCase):
         expected_discovered = tuple(sorted(
             directory.name
             for directory in output_root.iterdir()
-            if directory.is_dir() and any(directory.glob("*_solution.txt"))
+            if directory.is_dir()
+            and any(directory.glob("*_solution.txt"))
+            and excluded_algorithm_reason(directory.name) is None
         )) if output_root.is_dir() else ()
         self.assertEqual(result_scan.discovered_algorithms, expected_discovered)
         failed_algorithms = {failure.algorithm for failure in result_scan.failures}

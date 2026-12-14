@@ -6,7 +6,9 @@ from instancelab.diagnostics import build_validation_report
 from instancelab.pca import fit_pca_2d
 from instancelab.performance import AlgorithmResult, analyze_algorithm_performance
 from instancelab.analysis import preprocess_for_pca
+from instancelab.outcomes import REPORTED, TIMEOUT, VERIFIED, RunOutcome, analyze_outcomes
 from instancelab.reporting import (
+    ANALYSIS_REPORT_SCHEMA_VERSION,
     build_academic_summary,
     build_reproducibility_report,
 )
@@ -118,6 +120,47 @@ class ReportingTests(unittest.TestCase):
                 self.pca,
                 self.validation,
             )
+
+
+    def test_exports_run_outcomes_with_conflict_counts(self):
+        outcomes = analyze_outcomes(
+            ("A", "B"),
+            (
+                RunOutcome("A", "dp", "VALID", VERIFIED, "file", score=0.9),
+                RunOutcome("A", "greedy", "VALID", REPORTED, "log", score=0.6),
+                RunOutcome("B", "dp", TIMEOUT, REPORTED, "log", seconds=900.0),
+            ),
+            upper_bounds={"A": 0.9},
+        )
+        arguments = (
+            ("A", "B", "C", "D", "E"),
+            ("synthetic", "real", "realistic", "hardened", "hardened_synthetic"),
+            self.table,
+            self.pca,
+            self.validation,
+        )
+        report = build_reproducibility_report(
+            *arguments,
+            outcomes=outcomes,
+            conflict_counts={"score_mismatch": 2},
+        )
+        json.dumps(report)
+        self.assertEqual(report["schema_version"], ANALYSIS_REPORT_SCHEMA_VERSION)
+        section = report["run_outcomes"]
+        self.assertEqual(section["algorithms"], ["dp", "greedy"])
+        self.assertEqual(section["upper_bounds"], {"A": 0.9})
+        self.assertEqual(section["conflict_counts"], {"score_mismatch": 2})
+        self.assertEqual(len(section["cells"]), 4)
+        self.assertIsNone(build_reproducibility_report(*arguments)["run_outcomes"])
+
+        summary = build_academic_summary(
+            *arguments,
+            outcomes=outcomes,
+            conflict_counts={"score_mismatch": 2},
+        )
+        self.assertIn("## Run outcomes across instance sets", summary)
+        self.assertIn("| dp | 2 | 1 | 0 | 0 | 1 | 0 | 1 |", summary)
+        self.assertIn("score_mismatch: 2", summary)
 
 
 if __name__ == "__main__":

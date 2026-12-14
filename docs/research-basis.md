@@ -41,23 +41,26 @@ observed performance of one or more algorithms. It may construct algorithm
 footprints, predict performance and recommend an algorithm for regions of the
 space.
 
-InstanceLab has a complete committed score matrix for `greedy` and `dp_simple`
-over the 15 current reference instances. It uses that matrix only for
-descriptive comparison and feature-score correlations. `dp_simple` has the best
-stored score on every instance, so there is no contrasting winner region from
-which a defensible algorithm footprint can be inferred. Execution times are
-measured only for published pairs whose re-run reproduces the published score
-(see `docs/performance-methodology.md`).
+InstanceLab now reads the outcomes of all 11 class algorithms on every
+instance set, including timeouts and failures, and measures performance
+relative to each instance (see `docs/run-outcomes.md`). This is the
+performance data that the supervised stages need. It is used descriptively for
+now: the outcome matrix, near-best counts per instance and comparisons against
+published upper bounds. Execution times are measured only for published pairs
+whose re-run reproduces the published score (see
+`docs/performance-methodology.md`); run logs also report seconds.
 
 The **exploratory unsupervised feature-space PCA** remains fitted from instance
 characteristics only. It is not supervised PILOT, an algorithm footprint or a
-performance predictor. Those stages should be added only after published
-results exist for more diverse instances and for more algorithms.
+performance predictor. Those stages are the next milestone in `docs/roadmap.md`.
 
 ## Current scientific limitation
 
-The reference collection contains only the 15 instances published in the
-shared repository; InstanceLab deliberately adds no instances of its own. Correlation and
-leave-one-out diagnostics help reveal sensitivity, but they do not create more
-statistical evidence. Conclusions are limited to the current reference set and
-must be revisited as new class instances are added.
+The reference collection contains only the instances published in the shared
+repository; InstanceLab deliberately adds no instances of its own. The 40
+published instances in five sets come from only 15 road networks (10 cities and
+5 synthetic bases), so variants of one network are not independent
+observations. Correlation and leave-one-out diagnostics help reveal
+sensitivity, but they do not create more statistical evidence. Conclusions are
+limited to the current reference set and must be revisited as new class
+instances are added.

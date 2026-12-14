@@ -9,7 +9,10 @@ import plotly.express as px
 import streamlit as st
 
 from instancelab import (
+    DEFAULT_GOOD_EPSILON,
     DEFAULT_PCA_FEATURES,
+    AnalysisCache,
+    analyze_outcomes,
     FEATURE_DEFINITIONS,
     build_academic_summary,
     build_feature_table,
@@ -23,18 +26,43 @@ from instancelab import (
     validate_instance,
 )
 from instancelab.adapters import (
+    INSTANCE_SETS,
     SharedRepositoryError,
+    instance_set,
+    load_class_dataset,
     find_shared_repository_root,
-    scan_shared_instances,
-    scan_shared_algorithm_results,
     shared_repository_fingerprint,
 )
 from instancelab.analysis import FeatureTable
+from instancelab.performance import verified_score_matrix
 from instancelab.timing import attach_execution_times, read_timing_csv, stale_timings
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_TIMING_CSV = PROJECT_ROOT / "results" / "timing" / "results.csv"
+DEFAULT_CACHE_PATH = Path(
+    os.environ.get(
+        "INSTANCELAB_CACHE",
+        PROJECT_ROOT / ".instancelab-cache" / "analysis.json",
+    )
+)
+SET_LABELS = {definition.id: definition.label for definition in INSTANCE_SETS}
+SET_COLORS = {
+    "synthetic": "#f59e0b",
+    "hardened_synthetic": "#b45309",
+    "real": "#2563eb",
+    "realistic": "#0d9488",
+    "hardened": "#dc2626",
+    "uploaded": "#7c3aed",
+}
+SET_SYMBOLS = {
+    "synthetic": "circle",
+    "hardened_synthetic": "circle-open",
+    "real": "diamond",
+    "realistic": "square",
+    "hardened": "x",
+    "uploaded": "star",
+}
 
 
 def file_fingerprint(paths) -> tuple[tuple[str, int, int], ...]:
@@ -76,28 +104,46 @@ def analyze_repository(
     repository_revision: tuple[tuple[str, int, int], ...],
     timing_path: str,
     local_revision: tuple[tuple[str, int, int], ...],
-):
+    selected_sets: tuple[str, ...],
+    good_epsilon: float,
+) -> dict:
     """Load read-only class data and return compact analysis artifacts.
 
-    Only instances published in the shared repository are analysed, and
-    scores come only from the solutions published there.
+    Every registered instance set is read (through the on-disk cache), and
+    the PCA and comparisons are fitted on the selected sets only. Scores in
+    the complete-matrix comparison come only from verified solution files;
+    run outcomes also include runs that are reported by class run logs.
     """
 
     # The revision arguments are part of the cache key only. They change when
-    # a recognized instance, published result or timing file changes.
+    # a recognized instance, published result, run log or timing file changes.
     del repository_revision, local_revision
-    scan = scan_shared_instances(repository_path)
-    loaded = scan.loaded
-    if not loaded:
+    dataset = load_class_dataset(
+        repository_path,
+        cache=AnalysisCache(DEFAULT_CACHE_PATH),
+    )
+    rows = [
+        index
+        for index, source in enumerate(dataset.sources)
+        if source.group in selected_sets
+    ]
+    if not rows:
         raise SharedRepositoryError(
-            "No valid CLIPP instances are available for analysis"
+            "No valid CLIPP instances are available in the selected instance sets"
         )
-    sources = tuple(source for source, _ in loaded)
-    table = build_feature_table(instance for _, instance in loaded)
+    sources = tuple(dataset.sources[index] for index in rows)
+    table = FeatureTable(
+        sources=tuple(dataset.table.sources[index] for index in rows),
+        feature_names=dataset.table.feature_names,
+        values=tuple(dataset.table.values[index] for index in rows),
+    )
     projection = fit_pca_2d(preprocess_for_pca(table))
     validation_report = build_validation_report(table)
+    failures = tuple(
+        failure for failure in dataset.failures if failure.source.group in selected_sets
+    )
+    names = tuple(source.name for source in sources)
 
-    result_scan = scan_shared_algorithm_results(repository_path, loaded)
     timings = ()
     timing_error = None
     if timing_path and Path(timing_path).is_file():
@@ -105,42 +151,66 @@ def analyze_repository(
             timings = read_timing_csv(timing_path)
         except (OSError, ValueError) as error:
             timing_error = str(error)
-    results = attach_execution_times(result_scan.results, timings)
-    outdated_timings = stale_timings(result_scan.results, timings)
 
-    # Scores are compared on instances that have published results; a newly
-    # added instance without any result does not hide the comparison.
-    benchmarked = set(result_scan.benchmarked_instances)
-    rows = [index for index, source in enumerate(sources) if source.name in benchmarked]
-    benchmarked_table = FeatureTable(
-        sources=tuple(table.sources[index] for index in rows),
+    compared, verified_results, unverified = verified_score_matrix(
+        names, dataset.runs.outcomes
+    )
+    results = attach_execution_times(verified_results, timings)
+    outdated_timings = stale_timings(verified_results, timings)
+    compared_rows = [names.index(name) for name in compared]
+    compared_table = FeatureTable(
+        sources=tuple(table.sources[index] for index in compared_rows),
         feature_names=table.feature_names,
-        values=tuple(table.values[index] for index in rows),
+        values=tuple(table.values[index] for index in compared_rows),
     )
     performance_analysis = None
     performance_error = None
     try:
         performance_analysis = analyze_algorithm_performance(
-            benchmarked_table,
-            tuple(sources[index].name for index in rows),
+            compared_table,
+            compared,
             results,
         )
     except ValueError as error:
         performance_error = str(error)
-    return (
-        sources,
-        table,
-        projection,
-        validation_report,
-        scan.failures,
-        performance_analysis,
-        result_scan.failures,
-        performance_error,
-        timings,
-        timing_error,
-        result_scan.unbenchmarked_instances,
-        outdated_timings,
+
+    outcome_analysis = analyze_outcomes(
+        names,
+        dataset.runs.outcomes,
+        upper_bounds=dataset.runs.upper_bounds,
+        epsilon=good_epsilon,
     )
+    selected_names = set(names)
+    return {
+        "sources": sources,
+        "table": table,
+        "projection": projection,
+        "validation_report": validation_report,
+        "failures": failures,
+        "performance": performance_analysis,
+        "performance_error": performance_error,
+        "timings": timings,
+        "timing_error": timing_error,
+        "unverified_instances": unverified,
+        "outdated_timings": outdated_timings,
+        "outcomes": outcome_analysis,
+        "run_outcomes": tuple(
+            outcome
+            for outcome in dataset.runs.outcomes
+            if outcome.instance in selected_names
+        ),
+        "conflicts": tuple(
+            conflict
+            for conflict in dataset.runs.conflicts
+            if conflict.instance in selected_names
+        ),
+        "logs": dataset.runs.logs,
+        "row_issues": dataset.runs.row_issues,
+        "all_sources": dataset.sources,
+        "all_failures": dataset.failures,
+        "unrecognized_files": dataset.unrecognized_files,
+        "excluded_folders": dataset.excluded_folders,
+    }
 
 
 st.title("InstanceLab")
@@ -165,6 +235,28 @@ timing_path = st.sidebar.text_input(
     value=str(DEFAULT_TIMING_CSV),
     help="Written by `python -m instancelab.timing` for published pairs only.",
 )
+selected_set_labels = st.sidebar.multiselect(
+    "Instance sets",
+    options=[definition.label for definition in INSTANCE_SETS],
+    default=[definition.label for definition in INSTANCE_SETS],
+    help=(
+        "The PCA, comparisons and run outcomes use the selected sets. Every "
+        "registered set is still validated and listed under Data provenance."
+    ),
+)
+selected_sets = tuple(
+    definition.id
+    for definition in INSTANCE_SETS
+    if definition.label in selected_set_labels
+)
+good_epsilon = st.sidebar.slider(
+    "Near-best tolerance (%)",
+    min_value=0.0,
+    max_value=5.0,
+    value=DEFAULT_GOOD_EPSILON * 100,
+    step=0.1,
+    help="A valid run is 'good' when its score is within this share of the best score on the instance.",
+) / 100
 if st.sidebar.button("Reload repository instances", width="stretch"):
     analyze_repository.clear()
     st.rerun()
@@ -190,28 +282,37 @@ try:
         local_revision = file_fingerprint(
             (Path(timing_path),) if timing_path else ()
         )
-        (
-            sources,
-            feature_table,
-            pca_result,
-            validation_report,
-            repository_failures,
-            performance_analysis,
-            performance_failures,
-            performance_error,
-            timing_records,
-            timing_error,
-            unbenchmarked_instances,
-            outdated_timings,
-        ) = analyze_repository(
+        if not selected_sets:
+            st.info("Select at least one instance set in the sidebar.")
+            st.stop()
+        analysis = analyze_repository(
             repository_path,
             repository_revision,
             timing_path,
             local_revision,
+            selected_sets,
+            round(good_epsilon, 6),
         )
 except (OSError, ValueError) as error:
     st.error(f"Analysis stopped: {error}")
     st.stop()
+
+sources = analysis["sources"]
+feature_table = analysis["table"]
+pca_result = analysis["projection"]
+validation_report = analysis["validation_report"]
+repository_failures = analysis["failures"]
+performance_analysis = analysis["performance"]
+performance_error = analysis["performance_error"]
+timing_records = analysis["timings"]
+timing_error = analysis["timing_error"]
+unbenchmarked_instances = analysis["unverified_instances"]
+outdated_timings = analysis["outdated_timings"]
+outcome_analysis = analysis["outcomes"]
+run_conflicts = analysis["conflicts"]
+conflict_counts = {}
+for conflict in run_conflicts:
+    conflict_counts[conflict.kind] = conflict_counts.get(conflict.kind, 0) + 1
 
 if repository_failures:
     st.warning(
@@ -226,6 +327,7 @@ metadata = pd.DataFrame(
     {
         "name": [source.name for source in sources],
         "group": [source.group for source in sources],
+        "network": [source.network for source in sources],
         "path": [str(source.path) for source in sources],
     }
 )
@@ -243,6 +345,8 @@ reproducibility_report = build_reproducibility_report(
         for failure in repository_failures
     ),
     performance=performance_analysis,
+    outcomes=outcome_analysis,
+    conflict_counts=conflict_counts,
 )
 academic_summary = build_academic_summary(
     metadata["name"].tolist(),
@@ -255,6 +359,8 @@ academic_summary = build_academic_summary(
         for failure in repository_failures
     ),
     performance=performance_analysis,
+    outcomes=outcome_analysis,
+    conflict_counts=conflict_counts,
 )
 
 if uploaded_file is not None:
@@ -278,6 +384,7 @@ if uploaded_file is not None:
             uploaded_row = {
                 "name": display_name,
                 "group": "uploaded",
+                "network": display_name,
                 "path": "In-memory upload",
                 **uploaded_values,
                 "pc1": uploaded_coordinate[0],
@@ -314,6 +421,8 @@ metric_4.metric(
     interpretation_tab,
     validation_tab,
     performance_tab,
+    outcomes_tab,
+    provenance_tab,
 ) = st.tabs(
     (
         "Instance space",
@@ -322,6 +431,8 @@ metric_4.metric(
         "Interpretation",
         "Scientific validation",
         "Algorithm performance",
+        "Run outcomes",
+        "Data provenance",
     )
 )
 
@@ -329,56 +440,128 @@ with space_tab:
     st.subheader("2D PCA instance space")
     st.caption(
         "Each point is one validated instance. Distance means similarity under "
-        "the selected and standardized characteristics—not algorithm performance."
+        "the selected and standardized characteristics—not algorithm performance. "
+        "Paths connect the variants of one road network in the order they were "
+        "derived (real → realistic → hardened; synthetic → hardened synthetic)."
     )
-    control_1, control_2 = st.columns((3, 1))
+    control_1, control_2, control_3, control_4 = st.columns((3, 2, 1, 1))
     with control_1:
-        selected_groups = st.multiselect(
-            "Visible instance types",
+        visible_groups = st.multiselect(
+            "Visible instance sets",
             options=instance_data["group"].drop_duplicates().tolist(),
             default=instance_data["group"].drop_duplicates().tolist(),
+            format_func=lambda group: SET_LABELS.get(group, group.title()),
         )
     with control_2:
-        show_labels = st.checkbox("Show point labels", value=False)
+        colour_mode = st.selectbox(
+            "Colour points by",
+            ("Instance set", "Near-best share", "Valid runs"),
+            help=(
+                "Near-best share: fraction of the attempted algorithms whose valid "
+                "score is within the near-best tolerance of the best score. Low "
+                "values mean the instance separates the algorithms."
+            ),
+        )
+    with control_3:
+        show_paths = st.checkbox("Network paths", value=True)
+    with control_4:
+        show_labels = st.checkbox("Point labels", value=False)
 
-    plot_data = instance_data.loc[instance_data["group"].isin(selected_groups)]
-    figure = px.scatter(
-        plot_data,
-        x="pc1",
-        y="pc2",
-        color="group",
-        symbol="group",
-        text="name" if show_labels else None,
-        hover_name="name",
-        hover_data={
-            "group": True,
-            "num_junctions": ":,.0f",
-            "num_streets": ":,.0f",
-            "num_vehicles": ":,.0f",
-            "mandatory_service_fraction": ":.3f",
-            "mandatory_time_pressure": ":.3f",
-            "pc1": ":.3f",
-            "pc2": ":.3f",
-        },
-        color_discrete_map={
-            "synthetic": "#f59e0b",
-            "real": "#2563eb",
-            "uploaded": "#7c3aed",
-        },
-        symbol_map={
-            "synthetic": "circle",
-            "real": "diamond",
-            "uploaded": "star",
-        },
-        labels={"group": "Instance type"},
+    outcome_by_instance = pd.DataFrame(outcome_analysis.instance_rows())
+    plot_data = instance_data.loc[instance_data["group"].isin(visible_groups)].merge(
+        outcome_by_instance[["instance", "near_best_share", "valid", "attempted"]],
+        left_on="name",
+        right_on="instance",
+        how="left",
     )
+    plot_data["set"] = plot_data["group"].map(
+        lambda group: SET_LABELS.get(group, group.title())
+    )
+    hover_data = {
+        "set": True,
+        "network": True,
+        "num_junctions": ":,.0f",
+        "num_streets": ":,.0f",
+        "num_vehicles": ":,.0f",
+        "mandatory_service_fraction": ":.3f",
+        "mandatory_time_pressure": ":.3f",
+        "near_best_share": ":.2f",
+        "valid": True,
+        "pc1": ":.3f",
+        "pc2": ":.3f",
+    }
+    if colour_mode == "Instance set":
+        figure = px.scatter(
+            plot_data,
+            x="pc1",
+            y="pc2",
+            color="group",
+            symbol="group",
+            text="name" if show_labels else None,
+            hover_name="name",
+            hover_data=hover_data,
+            color_discrete_map=SET_COLORS,
+            symbol_map=SET_SYMBOLS,
+            labels={"group": "Instance set"},
+        )
+        figure.for_each_trace(
+            lambda trace: trace.update(name=SET_LABELS.get(trace.name, trace.name))
+        )
+    else:
+        colour_column = "near_best_share" if colour_mode == "Near-best share" else "valid"
+        figure = px.scatter(
+            plot_data,
+            x="pc1",
+            y="pc2",
+            color=colour_column,
+            symbol="group",
+            text="name" if show_labels else None,
+            hover_name="name",
+            hover_data=hover_data,
+            symbol_map=SET_SYMBOLS,
+            color_continuous_scale="Viridis",
+            labels={
+                "group": "Instance set",
+                "near_best_share": "Near-best share",
+                "valid": "Valid runs",
+            },
+        )
+        figure.for_each_trace(
+            lambda trace: trace.update(name=SET_LABELS.get(trace.name, trace.name))
+        )
     figure.update_traces(
         marker={"size": 13, "line": {"width": 1, "color": "white"}},
         textposition="top center",
     )
+    if show_paths:
+        stage = {
+            definition.id: (definition.family, definition.stage)
+            for definition in INSTANCE_SETS
+        }
+        for network, members in plot_data.groupby("network"):
+            members = members.assign(
+                _order=members["group"].map(lambda group: stage.get(group, ("", 99)))
+            ).sort_values("_order")
+            for family, family_members in members.groupby(
+                members["_order"].map(lambda order: order[0])
+            ):
+                if len(family_members) < 2:
+                    continue
+                figure.add_scatter(
+                    x=family_members["pc1"],
+                    y=family_members["pc2"],
+                    mode="lines",
+                    line={"width": 1, "color": "#94a3b8"},
+                    hoverinfo="skip",
+                    showlegend=False,
+                )
+        # Keep the paths underneath the markers.
+        figure.data = tuple(
+            trace for trace in figure.data if trace.mode == "lines"
+        ) + tuple(trace for trace in figure.data if trace.mode != "lines")
     figure.update_layout(
         height=620,
-        legend_title_text="Instance type",
+        legend_title_text="Instance set",
         xaxis_title=(
             f"PC1 ({pca_result.explained_variance_ratio[0]:.1%} variance)"
         ),
@@ -716,34 +899,22 @@ with validation_tab:
         )
 
 with performance_tab:
-    st.subheader("Algorithm score analysis")
+    st.subheader("Verified score analysis")
     st.caption(
-        "Stored solutions are parsed, validated and re-scored in memory. This "
-        "section describes score relationships; it does not infer algorithm "
-        "footprints or predict future performance."
+        "Stored solutions are parsed, validated and re-scored in memory. The "
+        "comparison uses the largest complete matrix of verified scores: "
+        "instances with at least one valid published solution, and the "
+        "algorithms that have a valid published solution on all of them. "
+        "Runs known only from class run logs are in the Run outcomes tab. "
+        "This section is descriptive; it does not infer algorithm footprints."
     )
 
     if unbenchmarked_instances:
         st.info(
-            f"{len(unbenchmarked_instances)} instance(s) have no published algorithm "
-            "results yet and are shown in the instance space only: "
+            f"{len(unbenchmarked_instances)} instance(s) have no valid published "
+            "solution file and are left out of this comparison: "
             + ", ".join(unbenchmarked_instances)
         )
-
-    if performance_failures:
-        incomplete_algorithms = sorted(
-            {failure.algorithm for failure in performance_failures}
-        )
-        st.warning(
-            f"{len(incomplete_algorithms)} discovered algorithm result set(s) "
-            "were excluded because they are incomplete or invalid."
-        )
-        with st.expander("Unavailable algorithm results"):
-            for failure in performance_failures:
-                st.write(
-                    f"**{failure.instance_name} / {failure.algorithm}:** "
-                    f"{failure.reason}"
-                )
 
     if performance_analysis is None:
         st.info(
@@ -1060,3 +1231,239 @@ with performance_tab:
                     hide_index=True,
                     width="stretch",
                 )
+
+with outcomes_tab:
+    st.subheader("Run outcomes of every algorithm")
+    st.caption(
+        "One cell per (instance, algorithm). Valid runs are coloured by their "
+        "score relative to the best published score on the same instance, "
+        "which keeps instance sets with different score ceilings comparable. "
+        "Timeouts, failures and invalid solutions are outcomes, not gaps; "
+        "MISSING means no run was published. Verified runs were re-scored from "
+        "solution files by InstanceLab; reported runs come from class run logs."
+    )
+    if not outcome_analysis.algorithms:
+        st.info("No run outcomes were found for the selected instance sets.")
+    else:
+        cell_frame = pd.DataFrame(outcome_analysis.cell_rows())
+        algorithm_frame = pd.DataFrame(outcome_analysis.algorithm_rows())
+        instance_frame = pd.DataFrame(outcome_analysis.instance_rows())
+
+        status_counts = cell_frame["status"].value_counts()
+        outcome_1, outcome_2, outcome_3, outcome_4 = st.columns(4)
+        outcome_1.metric("Algorithms", len(outcome_analysis.algorithms))
+        outcome_2.metric("Instances", len(outcome_analysis.instances))
+        outcome_3.metric(
+            "Valid runs",
+            f"{int(status_counts.get('VALID', 0))}/{len(cell_frame)}",
+        )
+        valid_cells = cell_frame.loc[cell_frame["status"] == "VALID"]
+        outcome_4.metric(
+            "Verified share of valid runs",
+            "–"
+            if valid_cells.empty
+            else f"{(valid_cells['evidence'] == 'verified').mean():.0%}",
+        )
+
+        relative = cell_frame.pivot(
+            index="instance", columns="algorithm", values="rel_best"
+        ).reindex(index=list(outcome_analysis.instances), columns=list(outcome_analysis.algorithms))
+        labels = cell_frame.assign(
+            label=cell_frame.apply(
+                lambda row: f"{row['rel_best']:.3f}"
+                if row["status"] == "VALID"
+                else row["status"][:4],
+                axis=1,
+            )
+        ).pivot(index="instance", columns="algorithm", values="label").reindex(
+            index=list(outcome_analysis.instances),
+            columns=list(outcome_analysis.algorithms),
+        )
+        heatmap = px.imshow(
+            relative,
+            color_continuous_scale="Viridis",
+            zmin=max(0.0, float(relative.min().min()) if relative.notna().any().any() else 0.0),
+            zmax=1.0,
+            aspect="auto",
+            labels={"color": "Score / best"},
+        )
+        heatmap.update_traces(text=labels.values, texttemplate="%{text}", textfont_size=10)
+        heatmap.update_layout(
+            height=max(420, 22 * len(outcome_analysis.instances) + 160),
+            xaxis={"side": "top", "tickangle": -35, "title": None},
+            yaxis_title=None,
+        )
+        st.plotly_chart(heatmap, width="stretch")
+        st.caption(
+            "Blank cells with TIME, FAIL, INVA or MISS are timeouts, failures, "
+            "invalid published solutions and unpublished pairs."
+        )
+
+        st.subheader("Algorithms")
+        st.dataframe(algorithm_frame.round(4), hide_index=True, width="stretch")
+
+        st.subheader("Instances")
+        st.caption(
+            f"Near-best count: valid runs within {outcome_analysis.epsilon:.1%} of the "
+            "best score. Best / bound: the best published score divided by a "
+            "provable upper bound where a class log published one; 1.0 means the "
+            "best published solution is optimal."
+        )
+        st.dataframe(instance_frame.round(4), hide_index=True, width="stretch")
+
+        provenance_frame = pd.DataFrame(
+            [
+                {
+                    "instance": outcome.instance,
+                    "algorithm": outcome.algorithm,
+                    "status": outcome.status,
+                    "evidence": outcome.evidence,
+                    "score": outcome.score,
+                    "coverage": outcome.coverage,
+                    "efficiency": outcome.efficiency,
+                    "seconds": outcome.seconds,
+                    "time_limit_seconds": outcome.time_limit_seconds,
+                    "source": outcome.source,
+                    "seconds_source": outcome.seconds_source,
+                    "note": outcome.note,
+                }
+                for outcome in analysis["run_outcomes"]
+            ]
+        )
+        download_1, download_2, download_3 = st.columns(3)
+        with download_1:
+            st.download_button(
+                "Run outcomes with provenance (CSV)",
+                data=provenance_frame.to_csv(index=False),
+                file_name="instancelab_run_outcomes.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+        with download_2:
+            st.download_button(
+                "Relative performance matrix (CSV)",
+                data=cell_frame.to_csv(index=False),
+                file_name="instancelab_outcome_matrix.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+        with download_3:
+            st.download_button(
+                "Instance summary (CSV)",
+                data=instance_frame.to_csv(index=False),
+                file_name="instancelab_instance_outcomes.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+
+with provenance_tab:
+    st.subheader("Instance sets")
+    all_sources = analysis["all_sources"]
+    all_failures = analysis["all_failures"]
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "set": definition.label,
+                    "selected": definition.id in selected_sets,
+                    "valid instances": sum(
+                        1 for source in all_sources if source.group == definition.id
+                    ),
+                    "failed validation": sum(
+                        1 for failure in all_failures if failure.source.group == definition.id
+                    ),
+                    "input": f"data/input/{definition.input_pattern}",
+                    "solutions": "data/output/"
+                    + (f"{definition.output_root}/" if definition.output_root else "")
+                    + "<algorithm>/" + definition.solution_template,
+                    "description": definition.description,
+                }
+                for definition in INSTANCE_SETS
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    if all_failures:
+        st.warning(
+            f"{len(all_failures)} instance file(s) failed validation and are "
+            "excluded everywhere."
+        )
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "instance": failure.source.name,
+                        "set": SET_LABELS.get(failure.source.group, failure.source.group),
+                        "reason": failure.reason,
+                    }
+                    for failure in all_failures
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+    if analysis["unrecognized_files"]:
+        st.warning(
+            "Instance-like files that no registered instance set describes. "
+            "Add their conventions to `instancelab.adapters.instance_sets` to "
+            "include them."
+        )
+        st.write([str(path) for path in analysis["unrecognized_files"]])
+    if analysis["excluded_folders"]:
+        st.caption("Result folders deliberately kept out of every comparison:")
+        for folder, reason in analysis["excluded_folders"]:
+            st.write(f"- `{folder.name}`: {reason}")
+
+    st.subheader("Evidence conflicts")
+    st.caption(
+        "Disagreements between solution files and run logs, or between logs. "
+        "Errors change what a number means and should be resolved with the "
+        "class; info rows are expected differences such as one run timing out "
+        "under a 15-minute cap while another published a solution."
+    )
+    if run_conflicts:
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "severity": conflict.severity,
+                        "kind": conflict.kind,
+                        "instance": conflict.instance,
+                        "algorithm": conflict.algorithm,
+                        "detail": conflict.detail,
+                    }
+                    for conflict in sorted(
+                        run_conflicts,
+                        key=lambda item: (item.severity != "error", item.kind, item.instance),
+                    )
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        st.success("No conflicting evidence for the selected instance sets.")
+
+    st.subheader("Run logs")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "log": log.path,
+                    "rows used": log.used_rows,
+                    "rows not used": log.skipped_rows,
+                    "time cap (s)": log.time_limit_seconds,
+                    "note": log.reason or log.time_limit_note,
+                }
+                for log in analysis["logs"]
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    if analysis["row_issues"]:
+        with st.expander(f"{len(analysis['row_issues'])} log row(s) not used"):
+            for issue in analysis["row_issues"]:
+                st.write(issue)
+

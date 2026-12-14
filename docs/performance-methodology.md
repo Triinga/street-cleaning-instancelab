@@ -2,22 +2,22 @@
 
 ## Available result sets
 
-The current shared repository contains complete stored solution sets for two
-algorithms across all 15 reference instances:
+Solution folders are discovered per instance set (see
+[`run-outcomes.md`](run-outcomes.md)). InstanceLab reads these files without
+modifying them. Every route is parsed, checked for legal traversal, depot
+return, route-time limit, cleaning capability and mandatory-street coverage
+before its score enters the analysis.
 
-- `greedy`
-- `dp_simple`
+The descriptive score analysis in the *Algorithm performance* tab needs a
+complete matrix. It uses the largest complete matrix of **verified** scores
+in the selected instance sets: instances with at least one valid published
+solution, and the algorithms with a valid published solution on all of them.
+Instances left out are named in the dashboard. Folders such as
+`dp_simple_8h`, which belong to no registered instance set, are reported and
+excluded.
 
-InstanceLab reads these files without modifying them. Every route is parsed,
-checked for legal traversal, depot return, route-time limit, cleaning capability
-and mandatory-street coverage before its score enters the analysis.
-
-Algorithm folders are discovered dynamically under `data/output`. A result set
-enters the comparison only when it contains one valid solution for every current
-reference instance. Incomplete sets are reported and excluded, preventing a
-partial experiment from biasing the comparison. For example, the current
-`dp_simple_8h` folder is detected but excluded because it covers only part of
-the reference collection and represents a different experiment configuration.
+Runs known only from class run logs, timeouts and failures are not part of
+this matrix; they are analysed in the *Run outcomes* tab.
 
 ## Score
 
@@ -71,9 +71,11 @@ map rather than silently converting it into a supervised projection.
 
 ## Limits
 
-- There are only 15 instances and two complete algorithm result sets.
-- `dp_simple` has a higher stored score on every current instance. There is no
-  contrasting winner region for statistically meaningful algorithm footprints.
+- The verified matrix depends on which teams published solution files; on the
+  current class data only the dynamic-programming solvers have a valid
+  solution on every instance of all five sets.
+- The best algorithms tie on most instances, so contrasting winner regions
+  are still scarce. Footprints are the next milestone (`docs/roadmap.md`).
 - Execution times cover only pairs whose re-run reproduced the published score
   and come from a single run per pair.
 - Only the instances published in the shared repository are analysed; no

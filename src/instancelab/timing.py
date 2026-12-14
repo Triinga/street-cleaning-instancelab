@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 from math import isclose
 from pathlib import Path
 
+from .adapters.instance_sets import REFERENCE_SET_IDS
 from .adapters.shared_repository import InstanceSource, scan_shared_instances
 from .adapters.shared_results import (
     SolutionResultError,
@@ -123,7 +124,9 @@ def plan_timing(
 
     repository = Path(shared_repo).resolve()
     by_folder = {key.replace("-", "_"): key for key in algorithm_keys}
-    loaded = scan_shared_instances(repository).loaded
+    # Timing covers the two original sets, whose solutions sit directly in
+    # data/output/<algorithm>/. Later sets carry run times in their logs.
+    loaded = scan_shared_instances(repository, REFERENCE_SET_IDS).loaded
     if only:
         loaded = tuple(pair for pair in loaded if pair[0].name in set(only))
     jobs = []
