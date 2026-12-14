@@ -1257,11 +1257,12 @@ with outcomes_tab:
             "Valid runs",
             f"{int(status_counts.get('VALID', 0))}/{len(cell_frame)}",
         )
+        valid_cells = cell_frame.loc[cell_frame["status"] == "VALID"]
         outcome_4.metric(
             "Verified share of valid runs",
             "–"
-            if not status_counts.get("VALID", 0)
-            else f"{(cell_frame.query('status == \"VALID\"')['evidence'] == 'verified').mean():.0%}",
+            if valid_cells.empty
+            else f"{(valid_cells['evidence'] == 'verified').mean():.0%}",
         )
 
         relative = cell_frame.pivot(
