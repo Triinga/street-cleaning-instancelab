@@ -6,10 +6,12 @@ from collections.abc import Sequence
 from .analysis import AnalysisError, FeatureTable
 from .diagnostics import ValidationReport
 from .pca import PCAResult
+from .outcomes import OutcomeAnalysis
 from .performance import PerformanceAnalysis
 
 
-ANALYSIS_REPORT_SCHEMA_VERSION = "1.2"
+ANALYSIS_REPORT_SCHEMA_VERSION = "2.0"
+"""2.0: instance groups are instance-set ids and run outcomes are exported."""
 
 
 def _markdown_cell(value: object) -> str:
@@ -26,6 +28,8 @@ def build_reproducibility_report(
     validation: ValidationReport,
     excluded_instances: Sequence[tuple[str, str, str]] = (),
     performance: PerformanceAnalysis | None = None,
+    outcomes: OutcomeAnalysis | None = None,
+    conflict_counts: dict[str, int] | None = None,
 ) -> dict[str, object]:
     """Build a JSON-ready report without filesystem paths or generated data."""
 
@@ -181,6 +185,16 @@ def build_reproducibility_report(
         "execution_times_available": performance.execution_times_available,
         "algorithm_footprints_inferred": False,
     }
+    report["run_outcomes"] = None if outcomes is None else {
+        "good_epsilon": outcomes.epsilon,
+        "instances": list(outcomes.instances),
+        "algorithms": list(outcomes.algorithms),
+        "cells": [dict(row) for row in outcomes.cell_rows()],
+        "instance_summaries": [dict(row) for row in outcomes.instance_rows()],
+        "algorithm_summaries": [dict(row) for row in outcomes.algorithm_rows()],
+        "upper_bounds": dict(sorted(outcomes.upper_bounds.items())),
+        "conflict_counts": dict(sorted((conflict_counts or {}).items())),
+    }
     return report
 
 
@@ -196,6 +210,8 @@ def build_academic_summary(
     validation: ValidationReport,
     excluded_instances: Sequence[tuple[str, str, str]] = (),
     performance: PerformanceAnalysis | None = None,
+    outcomes: OutcomeAnalysis | None = None,
+    conflict_counts: dict[str, int] | None = None,
 ) -> str:
     """Build a readable, deterministic Markdown summary of the analysis."""
 
@@ -208,6 +224,8 @@ def build_academic_summary(
         validation,
         excluded_instances,
         performance,
+        outcomes,
+        conflict_counts,
     )
 
     group_counts = Counter(instance_groups)
@@ -301,6 +319,45 @@ def build_academic_summary(
                 "",
             ]
         )
+
+    lines.extend(["## Run outcomes across instance sets", ""])
+    if outcomes is None:
+        lines.extend(["No run outcomes were available.", ""])
+    else:
+        lines.extend(
+            [
+                f"Outcomes of **{len(outcomes.algorithms)}** algorithms on "
+                f"**{len(outcomes.instances)}** instances. A run is *good* when its "
+                f"valid score is within {outcomes.epsilon:.1%} of the best published "
+                "score on that instance. Verified runs were re-scored from solution "
+                "files; reported runs come from run logs only.",
+                "",
+                "| Algorithm | Attempted | Valid | Invalid | Failed | Timeout | Missing | Good | Mean rel. best |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for row in outcomes.algorithm_rows():
+            mean_relative = row["mean_rel_best"]
+            lines.append(
+                f"| {_markdown_cell(row['algorithm'])} | {row['attempted']} | "
+                f"{row['valid']} | {row['invalid']} | {row['failed']} | "
+                f"{row['timeout']} | {row['missing']} | {row['good']} | "
+                + ("–" if mean_relative is None else f"{mean_relative:.4f}")
+                + " |"
+            )
+        if conflict_counts:
+            lines.extend(
+                [
+                    "",
+                    "Evidence conflicts: "
+                    + ", ".join(
+                        f"{_markdown_cell(kind)}: {count}"
+                        for kind, count in sorted(conflict_counts.items())
+                    )
+                    + ".",
+                ]
+            )
+        lines.append("")
 
     lines.extend(["## Excluded instances", ""])
     if excluded_instances:

@@ -49,12 +49,22 @@ FIXTURES = (
 class DashboardTests(unittest.TestCase):
     def setUp(self):
         self._previous = os.environ.get("CLIPP_SHARED_REPO")
+        self._previous_cache = os.environ.get("INSTANCELAB_CACHE")
+        self._cache_folder = TemporaryDirectory()
+        os.environ["INSTANCELAB_CACHE"] = str(
+            Path(self._cache_folder.name) / "analysis.json"
+        )
 
     def tearDown(self):
         if self._previous is None:
             os.environ.pop("CLIPP_SHARED_REPO", None)
         else:
             os.environ["CLIPP_SHARED_REPO"] = self._previous
+        if self._previous_cache is None:
+            os.environ.pop("INSTANCELAB_CACHE", None)
+        else:
+            os.environ["INSTANCELAB_CACHE"] = self._previous_cache
+        self._cache_folder.cleanup()
 
     def test_shows_instructions_without_repository(self):
         os.environ["CLIPP_SHARED_REPO"] = ""
@@ -85,6 +95,12 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(
                 any("complete result matrix" in info.value for info in app.info)
             )
+            self.assertTrue(
+                any("No run outcomes" in info.value for info in app.info)
+            )
+            subheaders = [header.value for header in app.subheader]
+            self.assertIn("Instance sets", subheaders)
+            self.assertIn("Run logs", subheaders)
 
     def test_renders_scores_and_times_for_shared_repository(self):
         configured = self._previous
@@ -99,7 +115,10 @@ class DashboardTests(unittest.TestCase):
         metrics = {metric.label: metric.value for metric in app.metric}
         self.assertIn("Highest mean score", metrics)
         self.assertIn("Timed published pairs", metrics)
-        self.assertIn("Execution time", [header.value for header in app.subheader])
+        subheaders = [header.value for header in app.subheader]
+        self.assertIn("Run outcomes of every algorithm", subheaders)
+        self.assertIn("Evidence conflicts", subheaders)
+        self.assertIn("Valid runs", metrics)
 
 
 if __name__ == "__main__":
