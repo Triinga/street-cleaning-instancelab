@@ -31,6 +31,7 @@ from .features import (
     compare_instances,
     extract_features,
 )
+from .footprints import Footprint, FootprintError, build_footprint, delaunay
 from .model import Instance, Street
 from .outcomes import (
     DEFAULT_GOOD_EPSILON,
@@ -55,9 +56,25 @@ from .reporting import (
     build_academic_summary,
     build_reproducibility_report,
 )
+from .targets import (
+    TARGETS,
+    PerformanceTarget,
+    TargetError,
+    TargetMatrix,
+    build_target_matrix,
+)
 from .validation import ValidationIssue, validate_instance
 
 __all__ = [
+    "TARGETS",
+    "Footprint",
+    "FootprintError",
+    "PerformanceTarget",
+    "TargetError",
+    "TargetMatrix",
+    "build_footprint",
+    "build_target_matrix",
+    "delaunay",
     "DEFAULT_GOOD_EPSILON",
     "AlgorithmOutcomeSummary",
     "AnalysisCache",
