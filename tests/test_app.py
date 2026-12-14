@@ -118,6 +118,7 @@ class DashboardTests(unittest.TestCase):
         subheaders = [header.value for header in app.subheader]
         self.assertIn("Run outcomes of every algorithm", subheaders)
         self.assertIn("Evidence conflicts", subheaders)
+        self.assertIn("Algorithm footprints", subheaders)
         self.assertIn("Valid runs", metrics)
 
 

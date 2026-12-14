@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from instancelab import (
@@ -34,7 +35,18 @@ from instancelab.adapters import (
     shared_repository_fingerprint,
 )
 from instancelab.analysis import FeatureTable
+from instancelab.footprints import (
+    DEFAULT_MAX_EDGE,
+    DEFAULT_MIN_PURITY,
+    build_footprint,
+)
+from instancelab.matilda import build_matilda_metadata
 from instancelab.performance import verified_score_matrix
+from instancelab.targets import (
+    DEFAULT_SPEED_FACTOR,
+    TARGETS,
+    build_target_matrix,
+)
 from instancelab.timing import attach_execution_times, read_timing_csv, stale_timings
 
 
@@ -422,6 +434,7 @@ metric_4.metric(
     validation_tab,
     performance_tab,
     outcomes_tab,
+    footprints_tab,
     provenance_tab,
 ) = st.tabs(
     (
@@ -432,6 +445,7 @@ metric_4.metric(
         "Scientific validation",
         "Algorithm performance",
         "Run outcomes",
+        "Footprints",
         "Data provenance",
     )
 )
@@ -1354,6 +1368,173 @@ with outcomes_tab:
                 file_name="instancelab_instance_outcomes.csv",
                 mime="text/csv",
                 width="stretch",
+            )
+
+with footprints_tab:
+    st.subheader("Algorithm footprints")
+    st.caption(
+        "A footprint is the region of the 2D instance space where an algorithm "
+        "is good. It is built from the triangulation of the instances where the "
+        "algorithm is good, without triangles that join distant instances or "
+        "that contain too many instances where it is not good. Area is a share "
+        "of the whole space; density 1 means as dense as the space on average; "
+        "purity is the share of good instances inside the footprint. The space "
+        "is the unsupervised PCA above, and with a few dozen instances these "
+        "regions describe the published runs; they are not predictions."
+    )
+    if not outcome_analysis.algorithms:
+        st.info("No run outcomes are available for the selected instance sets.")
+    else:
+        target_labels = {target.label: target for target in TARGETS}
+        footprint_1, footprint_2 = st.columns((2, 3))
+        with footprint_1:
+            chosen_target = target_labels[
+                st.selectbox(
+                    "What counts as good",
+                    list(target_labels),
+                    help="\n\n".join(
+                        f"**{target.label}:** {target.question}" for target in TARGETS
+                    ),
+                )
+            ]
+        with footprint_2:
+            st.caption(chosen_target.question)
+        with st.expander("Footprint parameters"):
+            parameter_1, parameter_2, parameter_3 = st.columns(3)
+            max_edge = parameter_1.slider(
+                "Longest triangle edge (share of the space diameter)",
+                0.05, 1.0, DEFAULT_MAX_EDGE, 0.05,
+            )
+            min_purity = parameter_2.slider(
+                "Minimum triangle purity", 0.0, 1.0, DEFAULT_MIN_PURITY, 0.05
+            )
+            speed_factor = parameter_3.slider(
+                "Speed factor (near-best and fast)",
+                1.0, 10.0, DEFAULT_SPEED_FACTOR, 0.5,
+                help="A near-best run is fast when it takes at most this factor "
+                "times the fastest near-best run on the instance (or one second more).",
+            )
+
+        target_matrix = build_target_matrix(
+            outcome_analysis, chosen_target.id, speed_factor=speed_factor
+        )
+        coordinates = [tuple(point) for point in pca_result.coordinates]
+        footprints = {
+            algorithm: build_footprint(
+                coordinates,
+                target_matrix.column(algorithm),
+                algorithm=algorithm,
+                target=chosen_target.id,
+                max_edge=max_edge,
+                min_purity=min_purity,
+            )
+            for algorithm in target_matrix.algorithms
+        }
+        counts = {count.algorithm: count for count in target_matrix.counts()}
+        summary = pd.DataFrame(
+            [
+                {
+                    "algorithm": algorithm,
+                    "good": counts[algorithm].good,
+                    "not good": counts[algorithm].not_good,
+                    "unknown": counts[algorithm].unknown,
+                    "area": footprint.area,
+                    "density": footprint.density,
+                    "purity": footprint.purity,
+                    "coverage": footprint.coverage,
+                }
+                for algorithm, footprint in footprints.items()
+            ]
+        )
+        st.dataframe(summary.round(3), hide_index=True, width="stretch")
+
+        shown_algorithm = st.selectbox(
+            "Footprint shown on the map",
+            list(target_matrix.algorithms),
+            index=max(
+                range(len(target_matrix.algorithms)),
+                key=lambda index: min(
+                    counts[target_matrix.algorithms[index]].good,
+                    counts[target_matrix.algorithms[index]].not_good,
+                ),
+            ),
+            help="By default the algorithm with the most instances on both sides "
+            "(good and not good), which is where a footprint says most.",
+        )
+        footprint = footprints[shown_algorithm]
+        labels = target_matrix.column(shown_algorithm)
+        map_figure = go.Figure()
+        for corners in footprint.triangles:
+            xs = [corner[0] for corner in corners] + [corners[0][0]]
+            ys = [corner[1] for corner in corners] + [corners[0][1]]
+            map_figure.add_trace(
+                go.Scatter(
+                    x=xs, y=ys, mode="lines", fill="toself",
+                    fillcolor="rgba(22, 163, 74, 0.18)",
+                    line={"width": 0.5, "color": "rgba(22, 163, 74, 0.5)"},
+                    hoverinfo="skip", showlegend=False,
+                )
+            )
+        point_names = list(target_matrix.instances)
+        for value, name, colour, symbol in (
+            (True, "good", "#16a34a", "circle"),
+            (False, "not good", "#dc2626", "x"),
+            (None, "unknown", "#94a3b8", "circle-open"),
+        ):
+            members = [index for index, label in enumerate(labels) if label is value]
+            if not members:
+                continue
+            map_figure.add_trace(
+                go.Scatter(
+                    x=[coordinates[index][0] for index in members],
+                    y=[coordinates[index][1] for index in members],
+                    mode="markers",
+                    name=name,
+                    text=[point_names[index] for index in members],
+                    hovertemplate="%{text}<extra>" + name + "</extra>",
+                    marker={"size": 12, "color": colour, "symbol": symbol,
+                            "line": {"width": 1, "color": "white"}},
+                )
+            )
+        map_figure.update_layout(
+            height=600,
+            title=f"{shown_algorithm}: {chosen_target.label.lower()}",
+            xaxis_title=f"PC1 ({pca_result.explained_variance_ratio[0]:.1%} variance)",
+            yaxis_title=f"PC2 ({pca_result.explained_variance_ratio[1]:.1%} variance)",
+            legend_title_text="Instance",
+        )
+        st.plotly_chart(map_figure, width="stretch")
+
+        matilda = build_matilda_metadata(
+            point_names,
+            [source.group for source in sources],
+            feature_table,
+            outcome_analysis,
+        )
+        download_1, download_2 = st.columns(2)
+        with download_1:
+            st.download_button(
+                "Labels for this target (CSV)",
+                data=pd.DataFrame(target_matrix.rows()).to_csv(index=False),
+                file_name=f"instancelab_labels_{chosen_target.id}.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+        with download_2:
+            st.download_button(
+                "MATILDA / ISA toolkit metadata.csv",
+                data=matilda.to_csv(),
+                file_name="metadata.csv",
+                mime="text/csv",
+                width="stretch",
+                help="Instances, all features and performance relative to the best "
+                "score (0 for a timeout, failure or invalid solution), for the "
+                "official Instance Space Analysis toolkit and MATILDA.",
+            )
+        if matilda.left_out_algorithms:
+            st.caption(
+                "Left out of metadata.csv because some pairs were never run: "
+                + ", ".join(matilda.left_out_algorithms)
             )
 
 with provenance_tab:
