@@ -12,6 +12,7 @@ from .analysis import (
     build_feature_table,
     preprocess_for_pca,
 )
+from .cache import AnalysisCache
 from .clipp import InstanceParseError, parse_instance, read_instance
 from .diagnostics import (
     DEFAULT_CORRELATION_THRESHOLD,
@@ -31,6 +32,16 @@ from .features import (
     extract_features,
 )
 from .model import Instance, Street
+from .outcomes import (
+    DEFAULT_GOOD_EPSILON,
+    AlgorithmOutcomeSummary,
+    InstanceOutcomeSummary,
+    OutcomeAnalysis,
+    OutcomeCell,
+    OutcomeError,
+    RunOutcome,
+    analyze_outcomes,
+)
 from .pca import PCAResult, fit_pca_2d, project_feature_table
 from .performance import (
     AlgorithmResult,
@@ -47,6 +58,15 @@ from .reporting import (
 from .validation import ValidationIssue, validate_instance
 
 __all__ = [
+    "DEFAULT_GOOD_EPSILON",
+    "AlgorithmOutcomeSummary",
+    "AnalysisCache",
+    "InstanceOutcomeSummary",
+    "OutcomeAnalysis",
+    "OutcomeCell",
+    "OutcomeError",
+    "RunOutcome",
+    "analyze_outcomes",
     "DEFAULT_PCA_FEATURES",
     "PERFORMANCE_FEATURES",
     "TIME_PRESSURE_FEATURES",

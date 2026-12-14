@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from math import isfinite
 from statistics import mean
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 import numpy as np
 
@@ -14,6 +14,9 @@ from .analysis import (
     FeatureTable,
     preprocess_for_pca,
 )
+
+if TYPE_CHECKING:
+    from .outcomes import RunOutcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,3 +233,48 @@ def analyze_algorithm_performance(
         seconds=seconds,
         time_correlations=tuple(time_correlations),
     )
+
+
+def verified_score_matrix(
+    instance_names: Iterable[str],
+    outcomes: Iterable["RunOutcome"],
+) -> tuple[tuple[str, ...], tuple[AlgorithmResult, ...], tuple[str, ...]]:
+    """The largest complete matrix of verified scores for the descriptive analysis.
+
+    :func:`analyze_algorithm_performance` needs every algorithm scored on every
+    instance. Instances without any verified valid solution are left out (and
+    returned third), then only the algorithms with a verified valid solution
+    on every remaining instance are kept. Reported-only runs never enter this
+    matrix because their scores were not checked by InstanceLab.
+    """
+
+    from .outcomes import VALID, VERIFIED
+
+    names = tuple(instance_names)
+    verified = {
+        (outcome.instance, outcome.algorithm): outcome
+        for outcome in outcomes
+        if outcome.evidence == VERIFIED and outcome.status == VALID
+    }
+    kept = tuple(
+        name for name in names if any(key[0] == name for key in verified)
+    )
+    left_out = tuple(name for name in names if name not in kept)
+    algorithms = sorted({algorithm for _, algorithm in verified})
+    complete = [
+        algorithm
+        for algorithm in algorithms
+        if kept and all((name, algorithm) in verified for name in kept)
+    ]
+    results = tuple(
+        AlgorithmResult(
+            instance_name=name,
+            algorithm=algorithm,
+            score=verified[(name, algorithm)].score,
+            coverage=verified[(name, algorithm)].coverage,
+            efficiency=verified[(name, algorithm)].efficiency,
+        )
+        for name in kept
+        for algorithm in complete
+    )
+    return kept, results, left_out
