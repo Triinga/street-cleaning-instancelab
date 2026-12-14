@@ -6,7 +6,8 @@ from pathlib import Path
 from ..model import Instance
 from ..performance import AlgorithmResult
 from ..validation import VEHICLE_CAPACITIES
-from .shared_repository import InstanceSource
+from .instance_sets import SET_IDS, instance_set
+from .shared_repository import InstanceSource, algorithm_output_folders
 
 
 class SolutionResultError(ValueError):
@@ -31,9 +32,30 @@ class SharedResultScan:
 
 
 def _solution_name(source: InstanceSource) -> str:
-    if source.group == "real":
-        return f"{source.name}_instance_solution.txt"
-    return f"{source.name}_solution.txt"
+    """File name of a source's solution under its set's naming convention."""
+
+    return instance_set(source.group).solution_name(source.network)
+
+
+def solution_path(
+    root: str | Path,
+    source: InstanceSource,
+    algorithm_folder: str,
+) -> Path | None:
+    """Where the class convention stores one algorithm's solution for a source.
+
+    Returns ``None`` for a source whose group is not a registered set, such as
+    an in-memory upload.
+    """
+
+    if source.group not in SET_IDS:
+        return None
+    definition = instance_set(source.group)
+    return (
+        definition.output_directory(Path(root))
+        / algorithm_folder
+        / definition.solution_name(source.network)
+    )
 
 
 def score_solution_file(
@@ -180,27 +202,28 @@ def scan_shared_algorithm_results(
     """
 
     repository = Path(root)
-    output_root = repository / "data" / "output"
     if algorithms is None:
-        if not output_root.is_dir():
-            discovered_algorithms = ()
-        else:
-            discovered_algorithms = tuple(
-                sorted(
-                    directory.name
-                    for directory in output_root.iterdir()
-                    if directory.is_dir()
-                    and any(directory.glob("*_solution.txt"))
-                )
+        discovered_algorithms = tuple(
+            sorted(
+                {
+                    name
+                    for set_id in {source.group for source, _ in loaded_instances}
+                    if set_id in SET_IDS
+                    for name, _ in algorithm_output_folders(repository, set_id)
+                }
             )
+        )
     else:
         discovered_algorithms = tuple(sorted(set(algorithms)))
+
+    def path_for(source: InstanceSource, algorithm: str) -> Path | None:
+        return solution_path(repository, source, algorithm)
 
     benchmarked = tuple(
         (source, instance)
         for source, instance in loaded_instances
         if any(
-            (output_root / algorithm / _solution_name(source)).is_file()
+            (path := path_for(source, algorithm)) is not None and path.is_file()
             for algorithm in discovered_algorithms
         )
     )
@@ -213,8 +236,8 @@ def scan_shared_algorithm_results(
         algorithm_results = []
         algorithm_failures = []
         for source, instance in benchmarked:
-            path = output_root / algorithm / _solution_name(source)
-            if not path.is_file():
+            path = path_for(source, algorithm)
+            if path is None or not path.is_file():
                 algorithm_failures.append(
                     AlgorithmResultFailure(source.name, algorithm, "solution file missing")
                 )

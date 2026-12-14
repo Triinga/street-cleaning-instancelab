@@ -221,3 +221,4 @@ __marimo__/
 
 # InstanceLab timing re-runs (regenerable, large)
 results/timing/solutions/
+.instancelab-cache/
