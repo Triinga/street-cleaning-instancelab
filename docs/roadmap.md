@@ -30,13 +30,10 @@ Done ([`footprints.md`](footprints.md)):
 - Algorithm footprints on the 2D space with area, density, purity and
   coverage.
 - Export in MATILDA `metadata.csv` format for the official ISA toolkit.
-
-Next:
-
-- Feature-performance relationships: which characteristics separate good
-  from not good, evaluated by holding out whole road networks.
-- A projection fitted to separate good from poor performance (a simplified
-  PILOT), next to the unsupervised PCA, with footprints on both.
+- Feature-performance relationships: feature AUC per algorithm and a
+  logistic model evaluated by holding out whole road networks.
+- A performance-aware projection (analytic simplified PILOT) next to the
+  unsupervised PCA, with footprints on both.
 
 ## Milestone 3: checking a new instance
 

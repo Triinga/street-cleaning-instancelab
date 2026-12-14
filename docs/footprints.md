@@ -47,10 +47,64 @@ The dashboard's **Footprints** tab shows these measures for every algorithm
 and draws one footprint on the map; both thresholds and the speed factor can
 be changed there.
 
-The footprints are drawn on the unsupervised PCA. A projection fitted to
-performance (a simplified PILOT) is the next step. With 39 instances from 15
-road networks, footprints describe where the published runs were good; they
-are not predictions for new instances.
+Footprints can be drawn on the unsupervised PCA or on the performance-aware
+PILOT projection (below). Area and density are relative to the space they are
+drawn in, so compare them between algorithms on one projection, not between
+projections: on the class data a few outlying instances stretch the PILOT
+space, which makes every footprint area there small. With 39 instances from
+15 road networks, footprints describe where the published runs were good;
+they are not predictions for new instances.
+
+## Which characteristics go with good performance
+
+`instancelab.explain` answers this for one target in two ways:
+
+- **Feature AUC** (descriptive): the chance that an instance where the
+  algorithm is good has a higher feature value than one where it is not.
+  0.5 means no separation; values near 1 or 0 mean a strong relationship.
+- **Prediction on held-out road networks** (validation): a small
+  L2-regularized logistic regression per algorithm, evaluated by
+  *leave-one-network-out*. All variants of one city (real, realistic,
+  hardened) or of one synthetic base are held out together, because they share
+  most of their structure; holding out single instances would leak. The
+  baseline always predicts the majority class (balanced accuracy 0.5).
+  Algorithms with fewer than three good or three not-good instances are not
+  modelled.
+
+On the class data (near-best target), the held-out balanced accuracy is
+0.63–0.89 for the six algorithms that can be modelled, against 0.5 for the
+baseline. For the *finished* target, the four synthetic instances B–E are
+"not finished" for most solvers only because their published solutions
+became invalid when the class lowered `T` (see `run-outcomes.md`), so the
+features explain those cases trivially through time pressure. This is a
+property of the data, not of the solvers.
+
+## Performance-aware projection (simplified PILOT)
+
+PILOT is the projection of Instance Space Analysis (Muñoz et al., Machine
+Learning 107, 2018). It chooses two axes, a linear function of the
+standardized features, that reconstruct both the features and the algorithm
+performance as well as possible. InstanceLab solves this objective in closed
+form (`instancelab.pilot.fit_pilot`): it is reduced-rank regression of
+[features, performance] on the features, so the optimum is the least-squares
+fit followed by its two leading singular directions. The original PILOT uses
+a numerical optimizer from random starts; the analytic version reaches the
+optimum of the same unweighted objective deterministically.
+
+Performance is the score relative to the best on the instance (0 for a
+timeout, failure or invalid solution), z-scored per algorithm; algorithms with
+constant performance carry no information and are left out.
+
+The Explanations tab compares both projections by how much of each block a
+linear map from the 2D coordinates recovers. On the class data:
+
+| Projection | Feature R² | Performance R² |
+|---|---:|---:|
+| PCA | 0.66 | 0.26 |
+| PILOT | 0.51 | 0.67 |
+
+PCA keeps more feature variance; PILOT gives up some of it to explain
+two and a half times as much of the performance variation.
 
 ## MATILDA / ISA toolkit export
 

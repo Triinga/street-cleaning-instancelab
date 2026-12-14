@@ -76,8 +76,11 @@ provenance** tab lists the instance sets, instances that failed validation,
 unrecognized files, every run log and every evidence conflict. The
 **Footprints** tab shows, for a chosen definition of good performance, the
 region of the space where each algorithm is good, with ISA's area, density
-and purity measures, and downloads the data as a MATILDA `metadata.csv`
-([`docs/footprints.md`](docs/footprints.md)).
+and purity measures, on either the PCA or a performance-aware PILOT
+projection, and downloads the data as a MATILDA `metadata.csv`. The
+**Explanations** tab shows which characteristics go with good performance,
+checked by predicting held-out road networks, and compares how much of the
+performance each projection explains ([`docs/footprints.md`](docs/footprints.md)).
 
 The scientific-validation tab reports selected-feature correlations,
 standardized instance extremeness and leave-one-out PCA subspace stability.
