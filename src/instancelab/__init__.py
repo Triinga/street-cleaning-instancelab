@@ -31,6 +31,12 @@ from .features import (
     compare_instances,
     extract_features,
 )
+from .explain import (
+    FeatureEffect,
+    NetworkHoldoutResult,
+    feature_effects,
+    predict_by_network,
+)
 from .footprints import Footprint, FootprintError, build_footprint, delaunay
 from .model import Instance, Street
 from .outcomes import (
@@ -56,6 +62,7 @@ from .reporting import (
     build_academic_summary,
     build_reproducibility_report,
 )
+from .pilot import PilotResult, ReconstructionQuality, fit_pilot
 from .targets import (
     TARGETS,
     PerformanceTarget,
@@ -66,6 +73,13 @@ from .targets import (
 from .validation import ValidationIssue, validate_instance
 
 __all__ = [
+    "FeatureEffect",
+    "NetworkHoldoutResult",
+    "PilotResult",
+    "ReconstructionQuality",
+    "feature_effects",
+    "fit_pilot",
+    "predict_by_network",
     "TARGETS",
     "Footprint",
     "FootprintError",

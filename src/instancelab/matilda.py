@@ -24,9 +24,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .analysis import FeatureTable
-from .outcomes import MISSING, VALID, OutcomeAnalysis
-
-FAILED_PERFORMANCE = 0.0
+from .outcomes import FAILED_PERFORMANCE, OutcomeAnalysis, relative_performance_matrix
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,25 +58,19 @@ def build_matilda_metadata(
     if missing_rows:
         raise ValueError(f"No outcomes for instances: {missing_rows}")
 
-    left_out = tuple(
-        algorithm
-        for algorithm in outcomes.algorithms
-        if any(outcomes.cell(name, algorithm).status == MISSING for name in names)
-    )
-    algorithms = tuple(a for a in outcomes.algorithms if a not in left_out)
+    algorithms, performance_rows, left_out = relative_performance_matrix(outcomes, names)
     header = (
         "Instances",
         "Source",
         *(f"feature_{name}" for name in table.feature_names),
         *(f"algo_{name}" for name in algorithms),
     )
-    rows = []
-    for name, source, features in zip(names, instance_sources, table.values, strict=True):
-        performance = []
-        for algorithm in algorithms:
-            cell = outcomes.cell(name, algorithm)
-            performance.append(cell.rel_best if cell.status == VALID else FAILED_PERFORMANCE)
-        rows.append((name, source, *features, *performance))
+    rows = [
+        (name, source, *features, *performance)
+        for name, source, features, performance in zip(
+            names, instance_sources, table.values, performance_rows, strict=True
+        )
+    ]
     return MatildaExport(header, tuple(rows), algorithms, left_out)
 
 
