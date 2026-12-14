@@ -73,7 +73,11 @@ per instance and algorithm, coloured by score relative to the best score on
 that instance, with timeouts, failures, invalid solutions and unpublished pairs
 marked; outcomes can be downloaded with their provenance. The **Data
 provenance** tab lists the instance sets, instances that failed validation,
-unrecognized files, every run log and every evidence conflict.
+unrecognized files, every run log and every evidence conflict. The
+**Footprints** tab shows, for a chosen definition of good performance, the
+region of the space where each algorithm is good, with ISA's area, density
+and purity measures, and downloads the data as a MATILDA `metadata.csv`
+([`docs/footprints.md`](docs/footprints.md)).
 
 The scientific-validation tab reports selected-feature correlations,
 standardized instance extremeness and leave-one-out PCA subspace stability.
