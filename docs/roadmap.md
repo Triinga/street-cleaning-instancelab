@@ -35,10 +35,13 @@ Done ([`footprints.md`](footprints.md)):
 - A performance-aware projection (analytic simplified PILOT) next to the
   unsupervised PCA, with footprints on both.
 
-## Milestone 3: checking a new instance
+## Milestone 3: checking a new instance (done)
 
-- Upload a CLIPP instance: validate it, place it in the space, recommend an
-  algorithm from its region, and warn when it lies far from every known
-  instance.
-- Evaluate recommendations by holding out whole road networks, because the
-  real, realistic and hardened variants of one city are not independent.
+Done ([`recommendation.md`](recommendation.md)):
+
+- Upload a CLIPP instance: validate it, place it on the PILOT map, recommend
+  an algorithm with its estimated chance of being good, show the most similar
+  reference instances, and warn when it lies far from every known instance.
+- Recommendations are evaluated by holding out whole road networks, because
+  the real, realistic and hardened variants of one city are not independent,
+  and compared with always choosing the algorithm with the best track record.
