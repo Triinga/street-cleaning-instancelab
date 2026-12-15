@@ -23,12 +23,17 @@ Details: [`run-outcomes.md`](run-outcomes.md).
 
 ## Milestone 2: linking features to performance
 
-- Algorithm footprints: regions of the space where each algorithm is good,
-  and a separate footprint for "finishes within the time cap".
-- Feature-performance relationships and a projection fitted to separate good
-  from poor performance (a simplified PILOT), next to the unsupervised PCA.
-- Benchmark diagnostics: the near-best share per instance and per set.
+Done ([`footprints.md`](footprints.md)):
+
+- Three definitions of good performance: near-best score, finished with a
+  valid solution, and near-best and fast.
+- Algorithm footprints on the 2D space with area, density, purity and
+  coverage.
 - Export in MATILDA `metadata.csv` format for the official ISA toolkit.
+- Feature-performance relationships: feature AUC per algorithm and a
+  logistic model evaluated by holding out whole road networks.
+- A performance-aware projection (analytic simplified PILOT) next to the
+  unsupervised PCA, with footprints on both.
 
 ## Milestone 3: checking a new instance
 

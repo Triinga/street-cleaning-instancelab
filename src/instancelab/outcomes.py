@@ -339,3 +339,38 @@ def analyze_outcomes(
         algorithm_summaries=tuple(algorithm_summaries),
         upper_bounds={key: value for key, value in bounds.items() if key in selected},
     )
+
+
+FAILED_PERFORMANCE = 0.0
+"""Relative performance given to a timeout, failure or invalid solution."""
+
+
+def relative_performance_matrix(
+    analysis: OutcomeAnalysis,
+    instances: Iterable[str] | None = None,
+) -> tuple[tuple[str, ...], tuple[tuple[float, ...], ...], tuple[str, ...]]:
+    """Score relative to the best per instance, for every fully run algorithm.
+
+    Returns ``(algorithms, rows, left_out)``. A valid run contributes its
+    ``rel_best``; a timeout, failure or invalid solution contributes
+    :data:`FAILED_PERFORMANCE`. Algorithms with an unpublished pair are left
+    out, because a projection or toolkit needs a value for every instance.
+    """
+
+    names = tuple(analysis.instances if instances is None else instances)
+    left_out = tuple(
+        algorithm
+        for algorithm in analysis.algorithms
+        if any(analysis.cell(name, algorithm).status == MISSING for name in names)
+    )
+    algorithms = tuple(a for a in analysis.algorithms if a not in left_out)
+    rows = tuple(
+        tuple(
+            analysis.cell(name, algorithm).rel_best
+            if analysis.cell(name, algorithm).status == VALID
+            else FAILED_PERFORMANCE
+            for algorithm in algorithms
+        )
+        for name in names
+    )
+    return algorithms, rows, left_out

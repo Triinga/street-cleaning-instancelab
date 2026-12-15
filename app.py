@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from instancelab import (
@@ -34,7 +35,21 @@ from instancelab.adapters import (
     shared_repository_fingerprint,
 )
 from instancelab.analysis import FeatureTable
+from instancelab.explain import feature_effects, predict_by_network
+from instancelab.footprints import (
+    DEFAULT_MAX_EDGE,
+    DEFAULT_MIN_PURITY,
+    build_footprint,
+)
+from instancelab.matilda import build_matilda_metadata
+from instancelab.outcomes import relative_performance_matrix
 from instancelab.performance import verified_score_matrix
+from instancelab.pilot import fit_pilot
+from instancelab.targets import (
+    DEFAULT_SPEED_FACTOR,
+    TARGETS,
+    build_target_matrix,
+)
 from instancelab.timing import attach_execution_times, read_timing_csv, stale_timings
 
 
@@ -405,6 +420,22 @@ if uploaded_file is not None:
     except (UnicodeDecodeError, OSError, ValueError) as error:
         st.sidebar.error(f"Upload could not be analysed: {error}")
 
+pilot_result = None
+pilot_error = None
+try:
+    performance_algorithms, performance_rows, _ = relative_performance_matrix(
+        outcome_analysis
+    )
+    if performance_algorithms:
+        pilot_result = fit_pilot(
+            pca_result.preprocessing,
+            performance_rows,
+            performance_algorithms,
+            pca_coordinates=pca_result.coordinates,
+        )
+except ValueError as error:
+    pilot_error = str(error)
+
 metric_1, metric_2, metric_3, metric_4 = st.columns(4)
 metric_1.metric("Reference set", len(sources))
 metric_2.metric("Displayed points", len(instance_data))
@@ -422,6 +453,8 @@ metric_4.metric(
     validation_tab,
     performance_tab,
     outcomes_tab,
+    footprints_tab,
+    explanations_tab,
     provenance_tab,
 ) = st.tabs(
     (
@@ -432,6 +465,8 @@ metric_4.metric(
         "Scientific validation",
         "Algorithm performance",
         "Run outcomes",
+        "Footprints",
+        "Explanations",
         "Data provenance",
     )
 )
@@ -1354,6 +1389,332 @@ with outcomes_tab:
                 file_name="instancelab_instance_outcomes.csv",
                 mime="text/csv",
                 width="stretch",
+            )
+
+with footprints_tab:
+    st.subheader("Algorithm footprints")
+    st.caption(
+        "A footprint is the region of the 2D instance space where an algorithm "
+        "is good. It is built from the triangulation of the instances where the "
+        "algorithm is good, without triangles that join distant instances or "
+        "that contain too many instances where it is not good. Area is a share "
+        "of the whole space; density 1 means as dense as the space on average; "
+        "purity is the share of good instances inside the footprint. The space "
+        "is the unsupervised PCA above, and with a few dozen instances these "
+        "regions describe the published runs; they are not predictions."
+    )
+    if not outcome_analysis.algorithms:
+        st.info("No run outcomes are available for the selected instance sets.")
+    else:
+        target_labels = {target.label: target for target in TARGETS}
+        footprint_1, footprint_2 = st.columns((2, 3))
+        with footprint_1:
+            chosen_target = target_labels[
+                st.selectbox(
+                    "What counts as good",
+                    list(target_labels),
+                    help="\n\n".join(
+                        f"**{target.label}:** {target.question}" for target in TARGETS
+                    ),
+                )
+            ]
+        with footprint_2:
+            st.caption(chosen_target.question)
+        with st.expander("Footprint parameters"):
+            parameter_1, parameter_2, parameter_3 = st.columns(3)
+            max_edge = parameter_1.slider(
+                "Longest triangle edge (share of the space diameter)",
+                0.05, 1.0, DEFAULT_MAX_EDGE, 0.05,
+            )
+            min_purity = parameter_2.slider(
+                "Minimum triangle purity", 0.0, 1.0, DEFAULT_MIN_PURITY, 0.05
+            )
+            speed_factor = parameter_3.slider(
+                "Speed factor (near-best and fast)",
+                1.0, 10.0, DEFAULT_SPEED_FACTOR, 0.5,
+                help="A near-best run is fast when it takes at most this factor "
+                "times the fastest near-best run on the instance (or one second more).",
+            )
+
+        target_matrix = build_target_matrix(
+            outcome_analysis, chosen_target.id, speed_factor=speed_factor
+        )
+        space_options = ["PCA (features only)"]
+        if pilot_result is not None:
+            space_options.append("PILOT (fitted to performance)")
+        chosen_space = st.radio(
+            "Instance space",
+            space_options,
+            horizontal=True,
+            help="PCA keeps the directions of largest feature variance. PILOT "
+            "chooses axes that also reconstruct algorithm performance, so "
+            "regions of good and poor performance tend to separate better. "
+            "See the Explanations tab.",
+        )
+        use_pilot = chosen_space.startswith("PILOT")
+        coordinates = [
+            tuple(point)
+            for point in (pilot_result.coordinates if use_pilot else pca_result.coordinates)
+        ]
+        footprints = {
+            algorithm: build_footprint(
+                coordinates,
+                target_matrix.column(algorithm),
+                algorithm=algorithm,
+                target=chosen_target.id,
+                max_edge=max_edge,
+                min_purity=min_purity,
+            )
+            for algorithm in target_matrix.algorithms
+        }
+        counts = {count.algorithm: count for count in target_matrix.counts()}
+        summary = pd.DataFrame(
+            [
+                {
+                    "algorithm": algorithm,
+                    "good": counts[algorithm].good,
+                    "not good": counts[algorithm].not_good,
+                    "unknown": counts[algorithm].unknown,
+                    "area": footprint.area,
+                    "density": footprint.density,
+                    "purity": footprint.purity,
+                    "coverage": footprint.coverage,
+                }
+                for algorithm, footprint in footprints.items()
+            ]
+        )
+        st.dataframe(summary.round(3), hide_index=True, width="stretch")
+
+        shown_algorithm = st.selectbox(
+            "Footprint shown on the map",
+            list(target_matrix.algorithms),
+            index=max(
+                range(len(target_matrix.algorithms)),
+                key=lambda index: min(
+                    counts[target_matrix.algorithms[index]].good,
+                    counts[target_matrix.algorithms[index]].not_good,
+                ),
+            ),
+            help="By default the algorithm with the most instances on both sides "
+            "(good and not good), which is where a footprint says most.",
+        )
+        footprint = footprints[shown_algorithm]
+        labels = target_matrix.column(shown_algorithm)
+        map_figure = go.Figure()
+        for corners in footprint.triangles:
+            xs = [corner[0] for corner in corners] + [corners[0][0]]
+            ys = [corner[1] for corner in corners] + [corners[0][1]]
+            map_figure.add_trace(
+                go.Scatter(
+                    x=xs, y=ys, mode="lines", fill="toself",
+                    fillcolor="rgba(22, 163, 74, 0.18)",
+                    line={"width": 0.5, "color": "rgba(22, 163, 74, 0.5)"},
+                    hoverinfo="skip", showlegend=False,
+                )
+            )
+        point_names = list(target_matrix.instances)
+        for value, name, colour, symbol in (
+            (True, "good", "#16a34a", "circle"),
+            (False, "not good", "#dc2626", "x"),
+            (None, "unknown", "#94a3b8", "circle-open"),
+        ):
+            members = [index for index, label in enumerate(labels) if label is value]
+            if not members:
+                continue
+            map_figure.add_trace(
+                go.Scatter(
+                    x=[coordinates[index][0] for index in members],
+                    y=[coordinates[index][1] for index in members],
+                    mode="markers",
+                    name=name,
+                    text=[point_names[index] for index in members],
+                    hovertemplate="%{text}<extra>" + name + "</extra>",
+                    marker={"size": 12, "color": colour, "symbol": symbol,
+                            "line": {"width": 1, "color": "white"}},
+                )
+            )
+        map_figure.update_layout(
+            height=600,
+            title=f"{shown_algorithm}: {chosen_target.label.lower()}",
+            xaxis_title="Z1 (PILOT)" if use_pilot
+            else f"PC1 ({pca_result.explained_variance_ratio[0]:.1%} variance)",
+            yaxis_title="Z2 (PILOT)" if use_pilot
+            else f"PC2 ({pca_result.explained_variance_ratio[1]:.1%} variance)",
+            legend_title_text="Instance",
+        )
+        st.plotly_chart(map_figure, width="stretch")
+
+        matilda = build_matilda_metadata(
+            point_names,
+            [source.group for source in sources],
+            feature_table,
+            outcome_analysis,
+        )
+        download_1, download_2 = st.columns(2)
+        with download_1:
+            st.download_button(
+                "Labels for this target (CSV)",
+                data=pd.DataFrame(target_matrix.rows()).to_csv(index=False),
+                file_name=f"instancelab_labels_{chosen_target.id}.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+        with download_2:
+            st.download_button(
+                "MATILDA / ISA toolkit metadata.csv",
+                data=matilda.to_csv(),
+                file_name="metadata.csv",
+                mime="text/csv",
+                width="stretch",
+                help="Instances, all features and performance relative to the best "
+                "score (0 for a timeout, failure or invalid solution), for the "
+                "official Instance Space Analysis toolkit and MATILDA.",
+            )
+        if matilda.left_out_algorithms:
+            st.caption(
+                "Left out of metadata.csv because some pairs were never run: "
+                + ", ".join(matilda.left_out_algorithms)
+            )
+
+with explanations_tab:
+    st.subheader("Which characteristics go with good performance")
+    st.caption(
+        "For one definition of good performance: the AUC of each feature is the "
+        "chance that an instance where the algorithm is good has a higher value "
+        "than one where it is not (0.5 = no separation; near 1 or 0 = strong). "
+        "The prediction check trains a small regularized logistic regression per "
+        "algorithm and tests it on held-out road networks: all variants of one "
+        "city or synthetic base are held out together, so no city is seen in "
+        "training and testing. The baseline always predicts the majority class "
+        "(balanced accuracy 0.5). With 39 instances from 15 networks this checks "
+        "whether the features carry the signal; it is not a deployable predictor."
+    )
+    if not outcome_analysis.algorithms:
+        st.info("No run outcomes are available for the selected instance sets.")
+    else:
+        explanation_targets = {target.label: target for target in TARGETS}
+        explanation_target = explanation_targets[
+            st.selectbox(
+                "What counts as good",
+                list(explanation_targets),
+                key="explanation_target",
+            )
+        ]
+        explanation_matrix = build_target_matrix(outcome_analysis, explanation_target.id)
+        networks = [source.network for source in sources]
+        try:
+            holdout = predict_by_network(feature_table, explanation_matrix, networks)
+            effects = feature_effects(feature_table, explanation_matrix)
+        except ValueError as error:
+            st.error(f"Explanations could not be computed: {error}")
+        else:
+            st.markdown("**Prediction on held-out road networks**")
+            st.dataframe(
+                pd.DataFrame([result.row() for result in holdout]).round(3),
+                hide_index=True,
+                width="stretch",
+            )
+            effect_frame = pd.DataFrame(
+                [
+                    {"feature": e.feature, "algorithm": e.algorithm, "auc": e.auc}
+                    for e in effects
+                    if e.auc is not None
+                ]
+            )
+            if not effect_frame.empty:
+                st.markdown("**Feature AUC per algorithm**")
+                effect_matrix = effect_frame.pivot(
+                    index="feature", columns="algorithm", values="auc"
+                )
+                effect_figure = px.imshow(
+                    effect_matrix,
+                    color_continuous_scale="RdBu",
+                    zmin=0.0,
+                    zmax=1.0,
+                    aspect="auto",
+                    text_auto=".2f",
+                    labels={"color": "AUC"},
+                )
+                effect_figure.update_layout(
+                    height=max(420, 30 * len(effect_matrix) + 140),
+                    xaxis={"side": "top", "tickangle": -35, "title": None},
+                    yaxis_title=None,
+                )
+                st.plotly_chart(effect_figure, width="stretch")
+            st.caption(
+                "On the current class data, the four synthetic instances B–E are "
+                "'not finished' for most solvers because their published solutions "
+                "became invalid when the class lowered T. Time-pressure features "
+                "explain those cases trivially; see Data provenance."
+            )
+
+    st.subheader("Performance-aware projection (PILOT)")
+    if pilot_result is None:
+        st.info(
+            "PILOT needs at least one algorithm with varying performance on every "
+            f"selected instance. {pilot_error or ''}"
+        )
+    else:
+        st.caption(
+            "A simplified, analytic version of PILOT, the projection of Instance "
+            "Space Analysis: two axes chosen so that they linearly reconstruct both "
+            "the standardized PCA inputs and the relative performance of every "
+            "algorithm. R² is the share of each block's variance a linear map from "
+            "the 2D coordinates recovers. PCA keeps more feature variance; PILOT "
+            "trades some of it for performance."
+        )
+        quality_rows = [pilot_result.quality]
+        if pilot_result.pca_quality is not None:
+            quality_rows.insert(0, pilot_result.pca_quality)
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "projection": quality.projection,
+                        "feature R²": quality.feature_r2,
+                        "performance R²": quality.performance_r2,
+                    }
+                    for quality in quality_rows
+                ]
+            ).round(3),
+            hide_index=True,
+            width="stretch",
+        )
+        pilot_frame = pd.DataFrame(
+            {
+                "name": [source.name for source in sources],
+                "group": [source.group for source in sources],
+                "z1": [point[0] for point in pilot_result.coordinates],
+                "z2": [point[1] for point in pilot_result.coordinates],
+            }
+        )
+        pilot_figure = px.scatter(
+            pilot_frame,
+            x="z1",
+            y="z2",
+            color="group",
+            symbol="group",
+            hover_name="name",
+            color_discrete_map=SET_COLORS,
+            symbol_map=SET_SYMBOLS,
+            labels={"z1": "Z1 (PILOT)", "z2": "Z2 (PILOT)", "group": "Instance set"},
+        )
+        pilot_figure.for_each_trace(
+            lambda trace: trace.update(name=SET_LABELS.get(trace.name, trace.name))
+        )
+        pilot_figure.update_traces(marker={"size": 12, "line": {"width": 1, "color": "white"}})
+        pilot_figure.update_layout(height=560)
+        st.plotly_chart(pilot_figure, width="stretch")
+        st.markdown("**Projection weights** (Z = weights × standardized features)")
+        st.dataframe(
+            pd.DataFrame(pilot_result.loading_rows()).round(4),
+            hide_index=True,
+            width="stretch",
+        )
+        if pilot_result.left_out_algorithms:
+            st.caption(
+                "Left out of PILOT because their relative performance is constant: "
+                + ", ".join(pilot_result.left_out_algorithms)
             )
 
 with provenance_tab:
