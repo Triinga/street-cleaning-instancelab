@@ -36,6 +36,12 @@ from instancelab.adapters import (
 )
 from instancelab.analysis import FeatureTable
 from instancelab.explain import feature_effects, predict_by_network
+from instancelab.recommend import (
+    evaluate_by_network,
+    fit_recommender,
+    recommend,
+    recommend_held_out,
+)
 from instancelab.footprints import (
     DEFAULT_MAX_EDGE,
     DEFAULT_MIN_PURITY,
@@ -378,6 +384,8 @@ academic_summary = build_academic_summary(
     conflict_counts=conflict_counts,
 )
 
+uploaded_table = None
+uploaded_name = None
 if uploaded_file is not None:
     try:
         uploaded_text = uploaded_file.getvalue().decode("utf-8-sig")
@@ -390,6 +398,7 @@ if uploaded_file is not None:
                     st.write(f"**{issue.code}:** {issue.message}")
         else:
             uploaded_table = build_feature_table((uploaded_instance,))
+            uploaded_name = Path(uploaded_file.name).stem
             uploaded_coordinate = project_feature_table(uploaded_table, pca_result)[0]
             display_name = Path(uploaded_file.name).stem
             if display_name in set(instance_data["name"]):
@@ -455,6 +464,7 @@ metric_4.metric(
     outcomes_tab,
     footprints_tab,
     explanations_tab,
+    recommendation_tab,
     provenance_tab,
 ) = st.tabs(
     (
@@ -467,6 +477,7 @@ metric_4.metric(
         "Run outcomes",
         "Footprints",
         "Explanations",
+        "Recommendation",
         "Data provenance",
     )
 )
@@ -1716,6 +1727,168 @@ with explanations_tab:
                 "Left out of PILOT because their relative performance is constant: "
                 + ", ".join(pilot_result.left_out_algorithms)
             )
+
+with recommendation_tab:
+    st.subheader("Which algorithm to use on a new instance")
+    st.caption(
+        "For every algorithm InstanceLab estimates the chance that it is good on "
+        "the instance: with the logistic model of the Explanations tab when the "
+        "algorithm has at least three good and three not-good reference "
+        "instances, otherwise with its track record. The algorithm with the "
+        "highest chance is recommended. The most similar reference instances "
+        "show what the recommendation rests on."
+    )
+    if not outcome_analysis.algorithms:
+        st.info("No run outcomes are available for the selected instance sets.")
+    else:
+        recommendation_targets = {target.label: target for target in TARGETS}
+        recommendation_target = recommendation_targets[
+            st.selectbox(
+                "What counts as good",
+                list(recommendation_targets),
+                key="recommendation_target",
+            )
+        ]
+        recommendation_matrix = build_target_matrix(
+            outcome_analysis, recommendation_target.id
+        )
+        recommendation_networks = [source.network for source in sources]
+        try:
+            recommender = fit_recommender(
+                feature_table, recommendation_matrix, recommendation_networks
+            )
+            evaluation = evaluate_by_network(
+                feature_table, recommendation_matrix, recommendation_networks
+            )
+        except ValueError as error:
+            st.error(f"The recommender could not be built: {error}")
+        else:
+            def show_recommendation(result, actual=None):
+                best = result.chances[0]
+                st.success(
+                    f"Recommended: **{best.algorithm}**. Estimated chance that it is "
+                    f"good: {best.probability:.0%} (from its {best.method})."
+                )
+                if not result.familiar:
+                    st.warning(
+                        "This instance is farther from every reference instance than "
+                        "the known road networks are from each other. The "
+                        "recommendation is an extrapolation; treat it with caution."
+                    )
+                ranking = pd.DataFrame(result.rows())
+                if actual is not None:
+                    ranking["actually_good"] = [
+                        actual.get(name) for name in ranking["algorithm"]
+                    ]
+                st.dataframe(ranking.round(3), hide_index=True, width="stretch")
+                st.markdown("**Most similar reference instances**")
+                st.dataframe(
+                    pd.DataFrame(result.neighbour_rows()).round(3),
+                    hide_index=True,
+                    width="stretch",
+                )
+
+            st.markdown("**Your instance**")
+            if uploaded_table is None:
+                st.info(
+                    "Upload a valid CLIPP text file in the sidebar (Add one instance) "
+                    "to get a recommendation for it."
+                )
+            else:
+                uploaded_result = recommend(recommender, uploaded_table)
+                st.write(f"Instance: `{uploaded_name}`")
+                show_recommendation(uploaded_result)
+                if pilot_result is not None:
+                    uploaded_point = pilot_result.project(uploaded_table)[0]
+                    map_frame = pd.DataFrame(
+                        {
+                            "z1": [point[0] for point in pilot_result.coordinates],
+                            "z2": [point[1] for point in pilot_result.coordinates],
+                            "instance": [source.name for source in sources],
+                            "recommended algorithm good": [
+                                "yes" if label else "no" if label is False else "unknown"
+                                for label in recommendation_matrix.column(
+                                    uploaded_result.algorithm
+                                )
+                            ],
+                        }
+                    )
+                    map_figure = px.scatter(
+                        map_frame,
+                        x="z1",
+                        y="z2",
+                        color="recommended algorithm good",
+                        hover_name="instance",
+                        color_discrete_map={
+                            "yes": "#2563eb",
+                            "no": "#dc2626",
+                            "unknown": "#9ca3af",
+                        },
+                    )
+                    map_figure.add_trace(
+                        go.Scatter(
+                            x=[uploaded_point[0]],
+                            y=[uploaded_point[1]],
+                            mode="markers+text",
+                            text=[uploaded_name],
+                            textposition="top center",
+                            marker={"symbol": "star", "size": 18, "color": "#7c3aed"},
+                            name="your instance",
+                        )
+                    )
+                    map_figure.update_layout(
+                        height=480, xaxis_title="PILOT z1", yaxis_title="PILOT z2"
+                    )
+                    st.markdown(
+                        f"**Where it lies on the PILOT map** (colour: is "
+                        f"{uploaded_result.algorithm} good on the reference instances)"
+                    )
+                    st.plotly_chart(map_figure, width="stretch")
+
+            st.markdown("**Try it on a reference instance**")
+            st.caption(
+                "The recommender is rebuilt without the chosen instance's road "
+                "network, so it has never seen that city or synthetic base, and its "
+                "choice is compared with what actually happened."
+            )
+            trial_name = st.selectbox(
+                "Reference instance",
+                list(outcome_analysis.instances),
+                key="recommendation_trial",
+            )
+            show_recommendation(
+                recommend_held_out(
+                    feature_table,
+                    recommendation_matrix,
+                    recommendation_networks,
+                    trial_name,
+                ),
+                actual=dict(
+                    zip(
+                        recommendation_matrix.algorithms,
+                        recommendation_matrix.labels[
+                            recommendation_matrix.instances.index(trial_name)
+                        ],
+                        strict=True,
+                    )
+                ),
+            )
+
+            st.markdown("**How often is the recommendation right?**")
+            st.caption(
+                f"Every one of the {evaluation.networks} road networks is held out in "
+                "turn; the recommender is built from the others and chooses an "
+                "algorithm for each held-out instance. Hit rate = share of instances "
+                "where the chosen algorithm was good. With few instances a "
+                "difference of one or two instances moves the rate by several points."
+            )
+            summary = pd.DataFrame(evaluation.summary_rows())
+            summary["instances"] = len(evaluation.choices)
+            st.dataframe(summary.round(3), hide_index=True, width="stretch")
+            with st.expander("Choice per held-out instance"):
+                st.dataframe(
+                    pd.DataFrame(evaluation.rows()), hide_index=True, width="stretch"
+                )
 
 with provenance_tab:
     st.subheader("Instance sets")

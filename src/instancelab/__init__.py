@@ -63,6 +63,13 @@ from .reporting import (
     build_reproducibility_report,
 )
 from .pilot import PilotResult, ReconstructionQuality, fit_pilot
+from .recommend import (
+    Recommendation,
+    RecommendationEvaluation,
+    evaluate_by_network,
+    fit_recommender,
+    recommend_held_out,
+)
 from .targets import (
     TARGETS,
     PerformanceTarget,
@@ -77,6 +84,11 @@ __all__ = [
     "NetworkHoldoutResult",
     "PilotResult",
     "ReconstructionQuality",
+    "Recommendation",
+    "RecommendationEvaluation",
+    "evaluate_by_network",
+    "fit_recommender",
+    "recommend_held_out",
     "feature_effects",
     "fit_pilot",
     "predict_by_network",

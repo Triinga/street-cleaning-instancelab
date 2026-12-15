@@ -81,6 +81,10 @@ projection, and downloads the data as a MATILDA `metadata.csv`. The
 **Explanations** tab shows which characteristics go with good performance,
 checked by predicting held-out road networks, and compares how much of the
 performance each projection explains ([`docs/footprints.md`](docs/footprints.md)).
+The **Recommendation** tab recommends an algorithm for an uploaded instance,
+shows the most similar known instances, and reports how often its choice was
+right on road networks it had not seen
+([`docs/recommendation.md`](docs/recommendation.md)).
 
 The scientific-validation tab reports selected-feature correlations,
 standardized instance extremeness and leave-one-out PCA subspace stability.

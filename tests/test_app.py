@@ -121,6 +121,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Algorithm footprints", subheaders)
         self.assertIn("Which characteristics go with good performance", subheaders)
         self.assertIn("Performance-aware projection (PILOT)", subheaders)
+        self.assertIn("Which algorithm to use on a new instance", subheaders)
         self.assertIn("Valid runs", metrics)
 
 
