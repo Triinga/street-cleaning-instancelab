@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -119,22 +120,36 @@ def bootstrap_shared_repository() -> str | None:
         return None
 
     cache_dir = Path(tempfile.gettempdir()) / "clipp-shared-repo"
-    if cache_dir.is_dir():
+    marker = cache_dir / "data" / "input"
+    if marker.is_dir():
         return str(cache_dir)
+    if cache_dir.exists():
+        shutil.rmtree(cache_dir, ignore_errors=True)
 
     authenticated_url = repo_url.replace("https://", f"https://{token}@", 1)
     env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(
+        completed = subprocess.run(
             ["git", "clone", "--depth", "1", authenticated_url, str(cache_dir)],
             check=True,
             capture_output=True,
             text=True,
             env=env,
         )
-    except subprocess.CalledProcessError as error:
-        redacted = (error.stderr or str(error)).replace(token, "***")
+    except (subprocess.CalledProcessError, OSError) as error:
+        message = getattr(error, "stderr", None) or str(error)
+        redacted = message.replace(token, "***")
         st.sidebar.error(f"Could not fetch the shared repository: {redacted}")
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        return None
+
+    if not marker.is_dir():
+        details = (completed.stderr or "no error output").replace(token, "***")
+        st.sidebar.error(
+            "Cloned the shared repository, but 'data/input' is missing. "
+            f"Check SHARED_REPO_URL and the branch. Git said: {details}"
+        )
+        shutil.rmtree(cache_dir, ignore_errors=True)
         return None
     return str(cache_dir)
 
