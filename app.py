@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import tempfile
 from pathlib import Path
 
 import pandas as pd
@@ -84,6 +86,52 @@ SET_SYMBOLS = {
     "hardened": "x",
     "uploaded": "star",
 }
+
+
+def bootstrap_shared_repository() -> str | None:
+    """Clone the private shared repository when no local checkout exists.
+
+    Hosted environments such as Streamlit Community Cloud have no pre-existing
+    checkout of the shared class repository. When ``CLIPP_SHARED_REPO`` is
+    unset and the ``SHARED_REPO_URL``/``SHARED_REPO_TOKEN`` secrets are
+    configured, a shallow clone is fetched into a cache directory once per
+    container lifetime. Large Git LFS-tracked files (road networks,
+    geography, ground-truth solutions) are intentionally left as unfetched
+    pointer stubs: InstanceLab reads only ``data/input/**/*.txt`` and
+    ``data/output``, neither of which is LFS-tracked.
+    """
+
+    configured = os.environ.get("CLIPP_SHARED_REPO")
+    if configured:
+        return configured
+
+    try:
+        repo_url = st.secrets.get("SHARED_REPO_URL")
+        token = st.secrets.get("SHARED_REPO_TOKEN")
+    except Exception:
+        return None
+    if not repo_url or not token:
+        return None
+
+    cache_dir = Path(tempfile.gettempdir()) / "clipp-shared-repo"
+    if cache_dir.is_dir():
+        return str(cache_dir)
+
+    authenticated_url = repo_url.replace("https://", f"https://{token}@", 1)
+    env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        subprocess.run(
+            ["git", "clone", "--depth", "1", authenticated_url, str(cache_dir)],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+    except subprocess.CalledProcessError as error:
+        redacted = (error.stderr or str(error)).replace(token, "***")
+        st.sidebar.error(f"Could not fetch the shared repository: {redacted}")
+        return None
+    return str(cache_dir)
 
 
 def file_fingerprint(paths) -> tuple[tuple[str, int, int], ...]:
@@ -241,12 +289,13 @@ st.caption(
 )
 
 st.sidebar.header("Data source")
+bootstrapped_repository = bootstrap_shared_repository()
 detected_repository = find_shared_repository_root(Path.cwd())
 repository_path = st.sidebar.text_input(
     "Shared repository path",
-    value=os.environ.get(
-        "CLIPP_SHARED_REPO",
-        str(detected_repository) if detected_repository else "",
+    value=(
+        bootstrapped_repository
+        or (str(detected_repository) if detected_repository else "")
     ),
     placeholder=r"C:\path\to\street-cleaning-optimization",
 )

@@ -91,6 +91,22 @@ standardized instance extremeness and leave-one-out PCA subspace stability.
 These are sensitivity diagnostics for the small exploratory reference set, not
 supervised algorithm-performance evidence.
 
+## Deploying the dashboard
+
+Streamlit Community Cloud has no filesystem checkout of the shared private
+repository. When `CLIPP_SHARED_REPO` is unset, `app.py` clones it at startup
+using two app secrets:
+
+- `SHARED_REPO_URL`: the shared repository's HTTPS URL.
+- `SHARED_REPO_TOKEN`: a GitHub personal access token with read access to it.
+
+Set both under the app's "Secrets" settings on Streamlit Community Cloud; they
+are never committed. The clone is shallow and skips Git LFS content
+(`GIT_LFS_SKIP_SMUDGE=1`): InstanceLab only reads `data/input/**/*.txt` and
+`data/output`, neither of which is LFS-tracked, so the large road-network and
+geography files are left as unfetched pointer stubs. The clone happens once
+per container lifetime and is reused on every rerun.
+
 ## Tests against the shared class repository
 
 The shared repository is only read. Point the integration test at an existing
